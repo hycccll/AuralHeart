@@ -4,7 +4,7 @@
 
 ## 目录结构
 
-严格对应《聆心-开发-v1.md》§3：
+严格对应 [docs/聆心-开发-v1.md](docs/聆心-开发-v1.md) §3：
 
 ```
 apps/desktop/        Tauri 2 + React 桌面壳与界面

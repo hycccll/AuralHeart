@@ -3,6 +3,10 @@ node_modules/
 dist/
 .vite/
 
+# GUI 缓存（跑过 tauri dev 后出现，内容不可控、不参与格式化）
+.webview2/
+.cache/
+
 # Tauri / Rust 侧（由 cargo fmt 管理）
 src-tauri/
 

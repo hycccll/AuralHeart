@@ -138,6 +138,28 @@ function Test-ToolPreflight {
     return $true
 }
 
+#: `prettier --check .` 从 apps/desktop 跑；跑过 tauri dev 后出现的 GUI 缓存目录
+#: 必须被 .prettierignore 排除，否则未跟踪的缓存文件会让格式检查假红（T1-6）。
+$script:RequiredPrettierIgnores = @('.webview2/', '.cache/')
+
+function Test-PrettierIgnore {
+    $ignorePath = Join-Path $frontendDir '.prettierignore'
+    $gateName = '前端 Prettier 格式检查'
+    if (-not (Test-Path -LiteralPath $ignorePath)) {
+        Add-Result -Name $gateName -Status 'FAIL' `
+            -Detail "缺少 $ignorePath；门禁会因 GUI 缓存目录假红"
+        return $false
+    }
+    $lines = @(Get-Content -LiteralPath $ignorePath | ForEach-Object { $_.Trim() })
+    $missing = @($script:RequiredPrettierIgnores | Where-Object { $lines -notcontains $_ })
+    if ($missing.Count -gt 0) {
+        Add-Result -Name $gateName -Status 'FAIL' `
+            -Detail ("apps/desktop/.prettierignore 缺少 {0}；门禁会因 GUI 缓存目录假红" -f ($missing -join '、'))
+        return $false
+    }
+    return $true
+}
+
 function Invoke-FrontendGates {
     if ($SkipFrontend) {
         Add-Result -Name '前端（-SkipFrontend）' -Status 'SKIP'
@@ -153,7 +175,9 @@ function Invoke-FrontendGates {
     }
 
     Invoke-Gate -Name '前端 ESLint' -WorkDir $frontendDir -Command @('npm', 'run', 'lint')
-    Invoke-Gate -Name '前端 Prettier 格式检查' -WorkDir $frontendDir -Command @('npm', 'run', 'format:check')
+    if (Test-PrettierIgnore) {
+        Invoke-Gate -Name '前端 Prettier 格式检查' -WorkDir $frontendDir -Command @('npm', 'run', 'format:check')
+    }
     Invoke-Gate -Name '前端 TypeScript（tsc --noEmit）' -WorkDir $frontendDir `
         -Command @('npx', '--no-install', 'tsc', '--noEmit')
     Invoke-Gate -Name '前端 单元测试（vitest）' -WorkDir $frontendDir -Command @('npm', 'test')

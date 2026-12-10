@@ -185,12 +185,14 @@ def test_message_catalog_matches_design_section_8() -> None:
 @pytest.mark.parametrize("msg_type", sorted(EXPECTED_PAYLOAD_KEYS))
 def test_payload_field_names_match_design_section_8(msg_type: str) -> None:
     payload_model = MODEL_BY_TYPE[msg_type].model_fields["payload"].annotation
+    assert payload_model is not None
     assert set(payload_model.model_fields) == EXPECTED_PAYLOAD_KEYS[msg_type]
 
 
 @pytest.mark.parametrize("msg_type", sorted(OPAQUE_PAYLOAD_MESSAGES))
 def test_undefined_payloads_stay_opaque(msg_type: str) -> None:
     payload_model = MODEL_BY_TYPE[msg_type].model_fields["payload"].annotation
+    assert payload_model is not None
     assert payload_model.model_fields == {}
     assert payload_model.model_config.get("extra") == "allow"
 
@@ -212,9 +214,10 @@ def test_every_message_roundtrips(msg_type: str) -> None:
     is_client = msg_type in CLIENT_MESSAGE_TYPES
     parser = parse_client_message if is_client else parse_server_message
 
-    message = parser(sample)
+    message: Any = parser(sample)
     assert message.type == msg_type
-    assert message.direction is (Direction.CLIENT_TO_SERVER if is_client else Direction.SERVER_TO_CLIENT)
+    expected_direction = Direction.CLIENT_TO_SERVER if is_client else Direction.SERVER_TO_CLIENT
+    assert message.direction is expected_direction
 
     wire_text = dump_message(message)
     assert isinstance(wire_text, str)
@@ -271,9 +274,7 @@ def test_missing_payload_is_readable() -> None:
 
 def test_missing_payload_field_is_readable() -> None:
     with pytest.raises(ProtocolError) as exc_info:
-        parse_client_message(
-            {"type": "session.open", "payload": {"characterId": "char-001"}}
-        )
+        parse_client_message({"type": "session.open", "payload": {"characterId": "char-001"}})
 
     assert exc_info.value.code is ErrorCode.PROTOCOL_ERROR
     assert "contextWindowTokens" in exc_info.value.message
@@ -282,9 +283,7 @@ def test_missing_payload_field_is_readable() -> None:
 
 def test_extra_payload_field_is_rejected_readably() -> None:
     with pytest.raises(ProtocolError) as exc_info:
-        parse_client_message(
-            {"type": "chat.send", "payload": {"text": "hi", "inventedField": 1}}
-        )
+        parse_client_message({"type": "chat.send", "payload": {"text": "hi", "inventedField": 1}})
 
     assert exc_info.value.code is ErrorCode.PROTOCOL_ERROR
     assert "inventedField" in exc_info.value.message
@@ -331,12 +330,12 @@ def test_protocol_error_can_become_error_payload() -> None:
 
 
 def test_error_code_enum_covers_required_scenarios() -> None:
-    assert REQUIRED_ERROR_CODES <= {code.value for code in ErrorCode}
+    assert {code.value for code in ErrorCode} >= REQUIRED_ERROR_CODES
 
 
 @pytest.mark.parametrize("code", sorted(REQUIRED_ERROR_CODES))
 def test_error_message_accepts_each_required_code(code: str) -> None:
-    message = parse_server_message(
+    message: Any = parse_server_message(
         {
             "type": "error",
             "payload": {
@@ -430,9 +429,10 @@ def test_schema_generation_is_stable_and_committed() -> None:
     first = render_schema()
     second = render_schema()
     assert first == second
-    assert hashlib.sha256(first.encode("utf-8")).hexdigest() == hashlib.sha256(
-        second.encode("utf-8")
-    ).hexdigest()
+    assert (
+        hashlib.sha256(first.encode("utf-8")).hexdigest()
+        == hashlib.sha256(second.encode("utf-8")).hexdigest()
+    )
 
     with DEFAULT_OUTPUT.open("r", encoding="utf-8", newline="") as handle:
         committed = handle.read()

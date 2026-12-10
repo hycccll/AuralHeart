@@ -1,0 +1,113 @@
+# 聆心 CI：前端 lint/typecheck/test/build + 后端 ruff/mypy/pytest + 汇总
+#
+# 说明：
+# - 当前仓库尚未接远程，本文件只在本地校验过（见 docs/CI与提交规范.md）。
+# - "on" 加引号是为了让 YAML 1.1 解析器（如 PyYAML）按字符串处理，
+#   GitHub Actions 本身两种写法都接受。
+# - 不包含任何部署/发布步骤；PR 检查必须全绿才能合并。
+
+name: CI
+
+"on":
+  push:
+  pull_request:
+
+# 同一分支/PR 的新提交取消旧运行
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# 只读仓库内容，不需要写权限
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: 前端（lint / typecheck / test / build）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          # 本机是 Node 26；CI 固定到维护中的 LTS，避免奇数版本/实验特性
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: 安装依赖（npm ci）
+        run: npm ci
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: TypeScript 类型检查（tsc --noEmit）
+        run: npm run typecheck
+
+      - name: 单元测试（vitest run）
+        run: npm test
+
+      - name: 构建冒烟（vite build）
+        run: npx --no-install vite build
+
+  backend:
+    name: 后端（ruff / mypy / pytest）
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/core
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: services/core/uv.lock
+
+      - name: 安装 Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖（uv sync）
+        run: uv sync --frozen
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff 格式检查
+        run: uv run ruff format --check .
+
+      - name: Mypy 类型检查
+        run: uv run mypy .
+
+      - name: Pytest
+        run: uv run pytest -q
+
+  ci:
+    name: CI 汇总
+    runs-on: ubuntu-latest
+    needs: [frontend, backend]
+    if: always()
+    steps:
+      - name: 汇总上游结果
+        env:
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
+          BACKEND_RESULT: ${{ needs.backend.result }}
+        run: |
+          echo "前端：$FRONTEND_RESULT"
+          echo "后端：$BACKEND_RESULT"
+          if [ "$FRONTEND_RESULT" != "success" ] || [ "$BACKEND_RESULT" != "success" ]; then
+            echo "::error::至少一个 job 未通过，CI 失败"
+            exit 1
+          fi
+          echo "全部检查通过"

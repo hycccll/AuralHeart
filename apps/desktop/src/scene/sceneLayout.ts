@@ -31,9 +31,6 @@ export const NIGHT_ROOM: SceneLayout = {
   ],
 };
 
-export function findAnchor(
-  layout: SceneLayout,
-  id: SceneAnchorId,
-): SceneAnchor | undefined {
+export function findAnchor(layout: SceneLayout, id: SceneAnchorId): SceneAnchor | undefined {
   return layout.anchors.find((anchor) => anchor.id === id);
 }

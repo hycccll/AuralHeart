@@ -10,10 +10,7 @@ const FALLBACK_BASE_URL = "http://127.0.0.1:8787";
 /** core 服务地址，可用 VITE_CORE_BASE_URL 覆盖。 */
 export function coreBaseUrl(): string {
   const configured = import.meta.env.VITE_CORE_BASE_URL?.trim();
-  return (configured && configured.length > 0 ? configured : FALLBACK_BASE_URL).replace(
-    /\/+$/,
-    "",
-  );
+  return (configured && configured.length > 0 ? configured : FALLBACK_BASE_URL).replace(/\/+$/, "");
 }
 
 /** 会话 WS 地址（协议见 T1-1b / T1-2）。 */

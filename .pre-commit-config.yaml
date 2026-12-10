@@ -1,0 +1,89 @@
+# 聆心 pre-commit 配置
+#
+# 设计取舍：本机/开发机可能访问不了 GitHub（当前环境实测 github.com 不可达），
+# 因此所有 hook 都用 repo: local + language: system，直接调用仓库里已安装的工具：
+#   - ruff：uv run --project services/core（依赖见 services/core/pyproject.toml）
+#   - eslint / prettier：npm --prefix apps/desktop（依赖见 apps/desktop/package.json）
+#   - 基础文件卫生：scripts/pre_commit/hygiene.py（跨平台、离线）
+# 首次使用前先执行：
+#   uv sync                     # 在 services/core 下
+#   npm ci                      # 在 apps/desktop 下
+#   uv tool install pre-commit  # 或每次用 uvx pre-commit
+# 详见 docs/CI与提交规范.md。
+
+fail_fast: false
+default_install_hook_types: [pre-commit]
+default_stages: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      # ---------- 基础文件卫生 ----------
+      - id: trailing-whitespace
+        name: 行尾空白（自动修复）
+        entry: uv run --project services/core python scripts/pre_commit/hygiene.py trailing-whitespace
+        language: system
+        types: [text]
+        exclude: &generated_files >
+          (?x)^(
+            apps/desktop/package-lock\.json|
+            services/core/uv\.lock|
+            protocol/schema\.json|
+            assets/.*\.(png|ico|icns|jpg|jpeg|webp)|
+            apps/desktop/src-tauri/.*
+          )$
+
+      - id: end-of-file-fixer
+        name: 文件尾换行（自动修复）
+        entry: uv run --project services/core python scripts/pre_commit/hygiene.py end-of-file-fixer
+        language: system
+        types: [text]
+        exclude: *generated_files
+
+      - id: check-merge-conflict
+        name: 合并冲突标记
+        entry: uv run --project services/core python scripts/pre_commit/hygiene.py check-merge-conflict
+        language: system
+        types: [text]
+        exclude: *generated_files
+
+      - id: check-added-large-files
+        name: 大文件检查（>1MB）
+        entry: uv run --project services/core python scripts/pre_commit/hygiene.py check-added-large-files --maxkb 1024
+        language: system
+        exclude: *generated_files
+
+      - id: check-yaml
+        name: YAML 语法
+        entry: uv run --project services/core python scripts/pre_commit/hygiene.py check-yaml
+        language: system
+        types: [yaml]
+
+      # ---------- Python ----------
+      - id: ruff
+        name: ruff lint（自动修复）
+        entry: uv run --project services/core ruff check --fix
+        language: system
+        files: ^services/core/.*\.py$
+        types: [python]
+
+      - id: ruff-format
+        name: ruff format（自动格式化）
+        entry: uv run --project services/core ruff format
+        language: system
+        files: ^services/core/.*\.py$
+        types: [python]
+
+      # ---------- 前端 ----------
+      - id: eslint
+        name: eslint（自动修复）
+        entry: npm --prefix apps/desktop exec -- eslint --config apps/desktop/eslint.config.js --fix
+        language: system
+        files: ^apps/desktop/src/.*\.(ts|tsx)$
+
+      - id: prettier
+        name: prettier 格式（自动格式化）
+        entry: npm --prefix apps/desktop exec -- prettier --write
+        language: system
+        files: ^apps/desktop/(src/.*|index\.html|.*\.(json|js|ts|css))$
+        exclude: ^apps/desktop/(package-lock\.json|src-tauri/)

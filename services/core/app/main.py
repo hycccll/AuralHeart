@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -16,7 +17,7 @@ from app import __version__
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # 脚手架阶段无启停逻辑；配置加载、providers 初始化等由后续任务接入。
     yield
 

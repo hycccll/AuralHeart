@@ -1,0 +1,13 @@
+# 依赖与构建产物
+node_modules/
+dist/
+.vite/
+
+# Tauri / Rust 侧（由 cargo fmt 管理）
+src-tauri/
+
+# 锁文件由 npm 生成，不参与格式化
+package-lock.json
+
+# 日志
+*.log

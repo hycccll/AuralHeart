@@ -15,6 +15,11 @@ dev = [
     "pytest>=8.0",
     # starlette TestClient 在 starlette 1.x 使用 httpx2（httpx 已弃用告警）
     "httpx2>=2.18.1",
+    # 代码质量（CI 与 pre-commit 共用）
+    "ruff>=0.14",
+    "mypy>=1.18",
+    # 仓库级 pre-commit 基础 hook 脚本（scripts/pre_commit/hygiene.py）解析 YAML 用
+    "pyyaml>=6.0",
 ]
 
 [build-system]
@@ -41,3 +46,46 @@ packages = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+# ---------------------------------------------------------------------------
+# 代码质量：ruff（lint + format）与 mypy（类型检查）
+# CI 与本机同一套配置，见 .github/workflows/ci.yml 与 docs/CI与提交规范.md
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+    "SIM", # flake8-simplify
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.11"
+files = [
+    "app",
+    "agent",
+    "context",
+    "memory",
+    "emotion",
+    "intent",
+    "providers",
+    "protocol",
+    "config",
+    "tests",
+]
+check_untyped_defs = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true

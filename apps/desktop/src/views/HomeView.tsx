@@ -114,7 +114,7 @@ export default function HomeView() {
 
       <footer className="space-y-2 text-center">
         <p className="text-[11px] text-slate-600">
-          场景占位：{NIGHT_ROOM.name} ·{' '}
+          场景占位：{NIGHT_ROOM.name} ·{" "}
           {NIGHT_ROOM.anchors.map((anchor) => anchor.label).join(" / ")}
         </p>
         <p className="text-[11px] text-slate-600">

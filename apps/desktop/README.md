@@ -28,9 +28,9 @@ src/components/  通用组件（StatusBadge）
 src/scene/       场景与物件锚点（sceneLayout：书桌/床/窗边）
 src/avatar/      立绘渲染接口（avatarRenderer：静态占位实现）
 src/store/       zustand store（appStore：角色名/文案/情绪/连接状态）
-src/api/         core 的 HTTP/WS 客户端骨架（client：/healthz、WS 地址）
+src/api/         core 的 HTTP/WS 客户端骨架（client：/healthz、WS 地址；sidecar：状态/健康等待）
 src/styles/      样式与 Tailwind 入口（index.css）
-src-tauri/       Tauri 2 Rust 壳（窗口 + 后续 sidecar）
+src-tauri/       Tauri 2 Rust 壳（窗口 + sidecar 生命周期）
 ```
 
 ## 常用命令
@@ -41,15 +41,46 @@ npm run dev          # 只起 Vite（127.0.0.1:1420）
 npm run typecheck    # tsc --noEmit
 npm run lint         # eslint .
 npm run build        # typecheck + vite build（产物 dist/）
-npm run tauri dev    # 起桌面窗口（热更新）
+npm run tauri dev    # 起桌面窗口（热更新；Rust 侧会拉起 Python sidecar）
 npm run tauri build  # 出安装包（T8-1 再完善）
 ```
 
 前置条件：Node 18+、Rust stable（`rustup default stable`）、MSVC Build Tools、WebView2 Runtime（Win11 自带）。
 
+## T0-4 sidecar 集成（窗口 + 后端）
+
+开发期 Rust 侧用 `std::process::Command` 拉起 Python sidecar（不使用 Tauri sidecar 打包通道，打包在 T8-1 换成 PyInstaller 产物）：
+
+```
+app setup → 后台线程
+  → 检查 127.0.0.1:8787 是否被占用（占用则给可读错误，不拉起）
+  → 定位 services/core（环境变量 / 仓库根 / exe 祖先 / CWD 祖先）
+  → spawn: uv run uvicorn app.main:app --host 127.0.0.1 --port 8787
+  → 轮询 GET /healthz，直到 status=ok 或超时（默认 20s）
+  → 通过后才把状态置为 online；前端据此显示「已连接」
+```
+
+- 配置单一来源：`src-tauri/sidecar.config.json`（编译期内嵌）。端口默认 8787，与 `src/api/client.ts` 的默认 base URL 一致。
+- 环境变量覆盖：`LIAOXIN_CORE_HOST`、`LIAOXIN_CORE_PORT`、`LIAOXIN_CORE_DIR`、`LIAOXIN_SIDECAR_PROGRAM`、
+  `LIAOXIN_SIDECAR_ARGS`（JSON 字符串数组）、`LIAOXIN_SIDECAR_LOG_DIR`、`LIAOXIN_HEALTH_TIMEOUT_MS`、
+  `LIAOXIN_SIDECAR_DISABLED=1`、`LIAOXIN_SIDECAR_EXIT_ON_FAILURE=1`。
+- 健康等待失败：状态置 `failed` 并带中文原因（端口占用、uv 缺失、core 目录缺失、提前退出、超时 + 日志尾部）；
+  窗口保持打开用于展示错误，关窗即退出；自动化场景可设 `LIAOXIN_SIDECAR_EXIT_ON_FAILURE=1` 直接退出。
+- 退出清理：`RunEvent::ExitRequested/Exit` 调 `TerminateJobObject` 终止整棵进程树；
+  Windows Job Object 设置 `KILL_ON_JOB_CLOSE`，应用异常退出（panic/被强杀）时由系统兜底杀子进程。
+  Job 创建失败时退回 `taskkill /PID <pid> /T /F`。
+- 日志：仓库根 `.sidecar-logs/sidecar-*.log`（不入库），前端会显示路径。
+
+无 GUI 验证：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/smoke-sidecar.ps1   # 拉起→/healthz→杀进程→无残留 + 端口占用报错
+cargo test --all-targets               # Rust 侧健康探测/端口检测/配置单测
+```
+
 ## 与其它任务的关系
 
-- `src/api/client.ts` 默认访问 `http://127.0.0.1:8787`，可用 `VITE_CORE_BASE_URL` 覆盖；core 服务由 T0-3 落地，未启动时首页「探测 /healthz」显示未连接属预期。
+- `src/api/client.ts` 默认访问 `http://127.0.0.1:8787`，可用 `VITE_CORE_BASE_URL` 覆盖；T0-4 起窗口启动会自动拉起 core，首页自动等待健康结果并显示状态/失败原因。
 - `src-tauri/capabilities/default.json` 当前只开放 `core:default`，需要新权限时按最小必要增补。
 - 图标由 `src-tauri/app-icon.png` 生成：`npx tauri icon src-tauri/app-icon.png`。
 

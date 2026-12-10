@@ -36,10 +36,21 @@ tests/               跨端与端到端测试
 
 ## 本地运行
 
-> 占位：安装/配置章节待 T8-2 补。
+> 安装/配置章节待 T8-2 补；以下为开发期路径。
 
-- 前端：Tauri 2 + React 18 + TypeScript + Vite（`apps/desktop`）；脚手架由 T0-2 落地后补 `npm install` / `npm run tauri dev` 步骤。
-- 后端：Python 3.11 + FastAPI sidecar（`services/core`）；脚手架由 T0-3 落地后补启动命令。
+前置：Node 18+、Rust stable、[uv](https://docs.astral.sh/uv/)、WebView2 Runtime（Win11 自带）。
+
+```powershell
+# 一条命令：同步 Python 依赖 → 后端可启动预检 → 端口检查 → 启动 Tauri
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1
+
+# 无 GUI 冒烟：拉起 sidecar → /healthz → 杀进程 → 无残留 + 端口占用错误路径
+powershell -ExecutionPolicy Bypass -File scripts/smoke-sidecar.ps1
+```
+
+- 前端：Tauri 2 + React 18 + TypeScript + Vite（`apps/desktop`）。
+- 后端：Python 3.11 + FastAPI sidecar（`services/core`），开发期由 Tauri/Rust 侧拉起并守护；
+  端口默认 `127.0.0.1:8787`，配置见 `apps/desktop/src-tauri/sidecar.config.json`。
 - 协议：`protocol/schema.json` 由 `services/core/protocol` 的 pydantic 模型生成（T1-1a）。
 
 ## 许可证

@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { checkHealth, coreBaseUrl } from "../api/client";
+import { getSidecarStatus, waitForCoreReady, type SidecarStatus } from "../api/sidecar";
 import { MOOD_LABELS, useAppStore } from "../store/appStore";
 import { staticAvatarRenderer } from "../avatar/avatarRenderer";
 import { StatusBadge, type BadgeTone } from "../components/StatusBadge";
@@ -29,8 +30,46 @@ export default function HomeView() {
   const greet = useAppStore((state) => state.greet);
   const setConnection = useAppStore((state) => state.setConnection);
   const [checkNote, setCheckNote] = useState<string | null>(null);
+  const [sidecarInfo, setSidecarInfo] = useState<SidecarStatus | null>(null);
 
   const avatar = staticAvatarRenderer.render(mood);
+
+  // T0-4：窗口打开后等待 Rust 侧拉起 sidecar 并通过 /healthz，再标记后端可用。
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrap() {
+      setConnection("checking");
+      setCheckNote("正在等待 core sidecar 启动并通过 /healthz …");
+      try {
+        const status = await getSidecarStatus();
+        if (!cancelled && status) {
+          setSidecarInfo(status);
+        }
+        const health = await waitForCoreReady(25_000);
+        if (cancelled) {
+          return;
+        }
+        setConnection("online");
+        setCheckNote(`core ${health.status}${health.version ? ` (v${health.version})` : ""}`);
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+        setConnection("offline");
+        setCheckNote(error instanceof Error ? error.message : String(error));
+      }
+      const latest = await getSidecarStatus();
+      if (!cancelled && latest) {
+        setSidecarInfo(latest);
+      }
+    }
+
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [setConnection]);
 
   async function probeCore() {
     setConnection("checking");
@@ -43,6 +82,7 @@ export default function HomeView() {
       setConnection("offline");
       setCheckNote(error instanceof Error ? error.message : String(error));
     }
+    setSidecarInfo(await getSidecarStatus());
   }
 
   return (
@@ -105,8 +145,18 @@ export default function HomeView() {
             </button>
           </div>
           {checkNote ? (
-            <p className="text-[11px] text-slate-500">
-              探测结果：{checkNote}（core 由 T0-3 落地，未启动属预期）
+            <p className="whitespace-pre-line text-[11px] text-slate-500">
+              探测结果：{checkNote}
+            </p>
+          ) : null}
+          {sidecarInfo?.message ? (
+            <p className="whitespace-pre-line text-[11px] text-slate-500">
+              sidecar（{sidecarInfo.phase}）：{sidecarInfo.message}
+            </p>
+          ) : null}
+          {sidecarInfo?.logPath ? (
+            <p className="break-all text-[11px] text-slate-600">
+              日志：<code>{sidecarInfo.logPath}</code>
             </p>
           ) : null}
         </div>
@@ -119,6 +169,9 @@ export default function HomeView() {
         </p>
         <p className="text-[11px] text-slate-600">
           脚手架自检：React 18 + TypeScript + Vite + Tailwind + zustand（store 驱动渲染）
+        </p>
+        <p className="text-[11px] text-slate-600">
+          T0-4：Rust 侧拉起 Python sidecar，/healthz 通过后才标记可用；关窗会终止整棵进程树
         </p>
       </footer>
     </main>

@@ -5,6 +5,8 @@ description = "聆心桌面壳（Tauri 2：窗口 + sidecar 生命周期）"
 authors = ["AuralHeart"]
 edition = "2021"
 rust-version = "1.77.2"
+# T0-4b：src/bin 下除主程序外还有 sidecar-smoke，cargo run 需显式默认二进制。
+default-run = "liaoxin-desktop"
 
 [lib]
 name = "liaoxin_desktop_lib"

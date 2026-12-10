@@ -44,4 +44,7 @@ tests/               跨端与端到端测试
 
 ## 许可证
 
-LICENSE 类型待 owner 决定（候选 PolyForm Noncommercial 1.0.0），定稿见 T8-3。
+本项目以 **PolyForm Noncommercial License 1.0.0** 发布，即 **source-available, non-commercial（源码可见、禁止商用）**。
+
+- 完整许可文本与 `Required Notice`：仓库根 [LICENSE](LICENSE)
+- 版权、CLA 与贡献规则：仓库内 [docs/许可与贡献.md](docs/许可与贡献.md)

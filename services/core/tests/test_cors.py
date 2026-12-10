@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.cors import CORS_ORIGINS_ENV, DEFAULT_CORS_ORIGINS
+from app.cors import CORS_ORIGINS_ENV, DEFAULT_CORS_ORIGINS, allowed_cors_origins
 from app.main import create_app
 
 #: 一个明确不在默认列表里的来源。
@@ -96,3 +96,36 @@ def test_empty_env_falls_back_to_defaults(monkeypatch: pytest.MonkeyPatch) -> No
     with _client() as client:
         resp = client.get("/healthz", headers={"Origin": DEFAULT_CORS_ORIGINS[0]})
     assert resp.headers["access-control-allow-origin"] == DEFAULT_CORS_ORIGINS[0]
+
+
+def test_wildcard_env_origin_raises_on_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``LIAOXIN_CORS_ORIGINS="*"``：启动即抛错，不静默放行通配来源。"""
+    monkeypatch.setenv(CORS_ORIGINS_ENV, "*")
+    with pytest.raises(ValueError, match="通配"):
+        _client()
+
+
+def test_wildcard_mixed_with_normal_origin_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``"http://a, *"``：只要有通配项就抛错，正常项也不能掩盖它。"""
+    monkeypatch.setenv(CORS_ORIGINS_ENV, "http://127.0.0.1:1420, *")
+    with pytest.raises(ValueError, match="通配"):
+        _client()
+
+
+def test_wildcard_with_surrounding_whitespace_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """空白变体（``"  *  "``、``" * , * "``）同样被拒绝，不做静默 trim 放行。"""
+    monkeypatch.setenv(CORS_ORIGINS_ENV, "  *  ")
+    with pytest.raises(ValueError, match="通配"):
+        allowed_cors_origins()
+    monkeypatch.setenv(CORS_ORIGINS_ENV, " * , * ")
+    with pytest.raises(ValueError, match="通配"):
+        allowed_cors_origins()
+
+
+def test_normal_env_origins_still_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """正常来源列表（含空白）仍然解析通过，守卫不误伤。"""
+    monkeypatch.setenv(CORS_ORIGINS_ENV, " http://127.0.0.1:9999 , http://example.test ")
+    assert allowed_cors_origins() == ["http://127.0.0.1:9999", "http://example.test"]
+    with _client() as client:
+        resp = client.get("/healthz", headers={"Origin": "http://example.test"})
+    assert resp.headers["access-control-allow-origin"] == "http://example.test"

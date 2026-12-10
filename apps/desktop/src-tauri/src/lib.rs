@@ -2,12 +2,58 @@
 
 pub mod sidecar;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{Manager, State};
+use tauri::{Manager, State, WebviewWindowBuilder};
 
 use sidecar::{Sidecar, SidecarConfig, SidecarStatus};
+
+/// WebView2 用户数据目录：开发期固定到仓库内 `apps/desktop/.webview2`（I: 盘），
+/// 避免默认写到 `%LOCALAPPDATA%`（H: 盘）。打包后没有源码树时退回应用本地数据目录。
+fn webview_data_dir(_app: &tauri::App) -> PathBuf {
+    if let Some(value) = std::env::var_os("LIAOXIN_WEBVIEW2_DATA_DIR") {
+        let path = PathBuf::from(value);
+        if !path.as_os_str().is_empty() {
+            return path;
+        }
+    }
+    if cfg!(debug_assertions) {
+        // 开发期固定到 <repo>/apps/desktop/.webview2（CARGO_MANIFEST_DIR 在 I: 工作区内）。
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(".webview2")
+    } else {
+        // 打包后没有源码树，退回应用本地数据目录（安装机器上的正常位置）。
+        _app.path()
+            .app_local_data_dir()
+            .unwrap_or_else(|_| PathBuf::from(".webview2"))
+    }
+}
+
+/// 手动创建主窗口，以便在 Tauri 2 窗口构建阶段指定 WebView2 data directory。
+/// `tauri.conf.json` 的 `app.windows` 置空：配置窗口会在 setup 之前创建，无法再改 data directory。
+fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+    let data_dir = webview_data_dir(app);
+    if let Err(error) = std::fs::create_dir_all(&data_dir) {
+        eprintln!(
+            "[webview] 无法创建 WebView2 数据目录 {}：{error}",
+            data_dir.display()
+        );
+    }
+    eprintln!("[webview] WebView2 用户数据目录：{}", data_dir.display());
+    WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::default())
+        .title("聆心")
+        .inner_size(1100.0, 720.0)
+        .min_inner_size(880.0, 600.0)
+        .resizable(true)
+        .center()
+        .fullscreen(false)
+        .data_directory(data_dir)
+        .build()?;
+    Ok(())
+}
 
 /// 脚手架自检用：证明前端能调到 Rust 命令。
 #[derive(Serialize)]
@@ -73,6 +119,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![app_info, sidecar_status])
         .setup(|app| {
+            create_main_window(app).map_err(|error| format!("创建主窗口失败：{error}"))?;
             match SidecarConfig::load() {
                 Ok(config) => {
                     let sidecar = Sidecar::new(config);

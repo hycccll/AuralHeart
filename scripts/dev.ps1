@@ -31,6 +31,8 @@ $PSNativeCommandUseErrorActionPreference = $false
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'cache-env.ps1')
+Enable-WorkspaceCaches -Root $root
 $coreDir = Join-Path $root 'services\core'
 $desktopDir = Join-Path $root 'apps\desktop'
 $configPath = Join-Path $desktopDir 'src-tauri\sidecar.config.json'

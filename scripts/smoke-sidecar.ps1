@@ -34,10 +34,12 @@ $PSNativeCommandUseErrorActionPreference = $false
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'cache-env.ps1')
+Enable-WorkspaceCaches -Root $root
 $coreDir = Join-Path $root 'services\core'
 $tauriDir = Join-Path $root 'apps\desktop\src-tauri'
 $configPath = Join-Path $tauriDir 'sidecar.config.json'
-$smokeExe = Join-Path $tauriDir 'target\debug\sidecar-smoke.exe'
+$smokeExe = Join-Path $root 'target\debug\sidecar-smoke.exe'
 $workDir = Join-Path $root '.sidecar-logs\smoke'
 $readyFile = Join-Path $workDir 'ready.txt'
 $stopFile = Join-Path $workDir 'stop.txt'
@@ -103,12 +105,18 @@ function Read-TextFile([string]$Path) {
     return ($lines -join "`n")
 }
 
-function Get-DescendantProcessIds([int]$RootPid) {
+function Get-DescendantProcessIds([int]$RootPid, [datetime]$NotBefore) {
     $all = Get-CimInstance Win32_Process
     $result = [System.Collections.Generic.List[int]]::new()
     $frontier = @($RootPid)
     while ($frontier.Count -gt 0) {
-        $children = @($all | Where-Object { $frontier -contains [int]$_.ParentProcessId })
+        # 只认本次启动之后创建的进程：父 PID 可能被 Windows 复用，
+        # 不能把启动前就存在的孤儿进程误判成 sidecar 子进程。
+        $children = @($all | Where-Object {
+                $frontier -contains [int]$_.ParentProcessId -and
+                $_.CreationDate -and
+                $_.CreationDate -ge $NotBefore
+            })
         if ($children.Count -eq 0) { break }
         foreach ($child in $children) { $result.Add([int]$child.ProcessId) }
         $frontier = @($children | ForEach-Object { [int]$_.ProcessId })
@@ -165,6 +173,7 @@ $smokeArgs = @(
     '--stop-file', "`"$stopFile`"",
     '--wait-sec', "$WaitSec"
 )
+$smokeStartedAt = (Get-Date).AddSeconds(-2)
 $smokeProcess = Start-Process -FilePath $smokeExe -ArgumentList $smokeArgs -PassThru -WindowStyle Hidden `
     -RedirectStandardOutput $stdoutFile -RedirectStandardError $stderrFile -ErrorAction Stop
 
@@ -194,7 +203,7 @@ Write-Host "GET http://${hostName}:$Port/healthz => $healthJson"
 if ($health.status -ne 'ok') { throw "/healthz status=$($health.status)，预期 ok" }
 
 $during = Get-SidecarInventory
-$descendants = @(Get-DescendantProcessIds -RootPid $smokeProcess.Id)
+$descendants = @(Get-DescendantProcessIds -RootPid $smokeProcess.Id -NotBefore $smokeStartedAt)
 Write-Host "运行中进程：$(Format-Inventory $during)"
 Write-Host "smoke 子进程 PID：$($descendants -join ', ')"
 if ($during.Uvicorn -lt 1) { throw '运行中未发现 uvicorn.exe，sidecar 可能没有真正拉起。' }
@@ -260,6 +269,7 @@ try {
         '--stop-file', "`"$abnormalStop`"",
         '--wait-sec', '60'
     )
+    $abnormalStartedAt = (Get-Date).AddSeconds(-2)
     $abnormal = Start-Process -FilePath $smokeExe -ArgumentList $abnormalArgs -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $abnormalOut -RedirectStandardError $abnormalErr -ErrorAction Stop
 
@@ -269,7 +279,7 @@ try {
         if ((Get-Date) -gt $abnormalDeadline) { throw '异常退出测试等待 sidecar 就绪超时。' }
         Start-Sleep -Milliseconds 200
     }
-    $abnormalDesc = @(Get-DescendantProcessIds -RootPid $abnormal.Id)
+    $abnormalDesc = @(Get-DescendantProcessIds -RootPid $abnormal.Id -NotBefore $abnormalStartedAt)
     Write-Host "异常退出前子进程 PID：$($abnormalDesc -join ', ')"
     if ($abnormalDesc.Count -lt 1) { throw '异常退出测试没有观察到 sidecar 进程树。' }
 

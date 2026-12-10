@@ -61,9 +61,16 @@ app setup → 后台线程
 ```
 
 - 配置单一来源：`src-tauri/sidecar.config.json`（编译期内嵌）。端口默认 8787，与 `src/api/client.ts` 的默认 base URL 一致。
+- 主窗口在 `setup` 里用 `WebviewWindowBuilder` 创建，并用 `data_directory` 把 WebView2 用户数据固定到
+  `apps/desktop/.webview2/`（I: 盘，gitignore）；`tauri.conf.json` 的 `app.windows` 因此置空。
+  可用 `LIAOXIN_WEBVIEW2_DATA_DIR` 覆盖；打包后无源码树时退回应用本地数据目录。
+- 工作区缓存：`scripts/cache-env.ps1` 把 `CARGO_HOME`、`CARGO_TARGET_DIR`、`UV_CACHE_DIR`、
+  `PIP_CACHE_DIR`、`npm_config_cache`、`TMP/TEMP` 指到仓库内（`.cache/` 与根 `target/`）；`apps/desktop/.npmrc`
+  固定 npm 项目缓存。脚本入口 `scripts/dev.ps1` / `scripts/smoke-sidecar.ps1` 会自动调用；
+  直接跑 cargo/npm 前可先 `. .\scripts\cache-env.ps1; Enable-WorkspaceCaches -Root (Resolve-Path .)`。
 - 环境变量覆盖：`LIAOXIN_CORE_HOST`、`LIAOXIN_CORE_PORT`、`LIAOXIN_CORE_DIR`、`LIAOXIN_SIDECAR_PROGRAM`、
   `LIAOXIN_SIDECAR_ARGS`（JSON 字符串数组）、`LIAOXIN_SIDECAR_LOG_DIR`、`LIAOXIN_HEALTH_TIMEOUT_MS`、
-  `LIAOXIN_SIDECAR_DISABLED=1`、`LIAOXIN_SIDECAR_EXIT_ON_FAILURE=1`。
+  `LIAOXIN_WEBVIEW2_DATA_DIR`、`LIAOXIN_SIDECAR_DISABLED=1`、`LIAOXIN_SIDECAR_EXIT_ON_FAILURE=1`。
 - 健康等待失败：状态置 `failed` 并带中文原因（端口占用、uv 缺失、core 目录缺失、提前退出、超时 + 日志尾部）；
   窗口保持打开用于展示错误，关窗即退出；自动化场景可设 `LIAOXIN_SIDECAR_EXIT_ON_FAILURE=1` 直接退出。
 - 退出清理：`RunEvent::ExitRequested/Exit` 调 `TerminateJobObject` 终止整棵进程树；

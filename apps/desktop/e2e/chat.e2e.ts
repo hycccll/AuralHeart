@@ -7,7 +7,11 @@
  * 1. `session.open` → `chat.send` → 多个 `chat.delta`（顺序、拼接）→ `chat.done`；
  * 2. `chat.send` 后立即 `chat.cancel`：流中断、`error(cancelled)`、之后无该 turn 的 delta/done；
  * 3. 失败路径：未 `session.open` 直接 `chat.send` → `protocol_error`；
- * 4. 失败路径：取消不存在的 turn → `error(not_found)`。
+ * 4. 失败路径：取消不存在的 turn → `error(not_found)`；
+ * 5. 真实断线重连：杀掉真实 uvicorn（模拟 WS 断线）→ 客户端进入指数退避 →
+ *    同端口重启 uvicorn → 客户端自动重连并重发 `session.open` → 重连后
+ *    `chat.send` 仍能收到新的 `chat.delta…` 与 `chat.done`。
+ *    该用例用脚本传入的独立空闲端口自起自停两组 uvicorn。
  *
  * 运行方式（脚本会设置 LIAOXIN_E2E_WS_URL 并起服务）：
  *   $env:LIAOXIN_E2E_WS_URL = "ws://127.0.0.1:8801/ws"
@@ -16,7 +20,10 @@
  * 测试在 Node 侧运行，使用 Node 22+ 的全局 `WebSocket`；`LoggingSocket` 只做
  * 收发帧观测（记录 type/traceId），业务收发仍全部经过 `ChatWsClient`。
  */
-import { readFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { openSync, readFileSync } from "node:fs";
+import { connect } from "node:net";
+import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -28,6 +35,7 @@ import {
   type WsDeltaEvent,
   type WsDoneEvent,
   type WsErrorEvent,
+  type WsInterruptedEvent,
   type WsSocketLike,
 } from "../src/api/wsClient";
 
@@ -37,6 +45,16 @@ if (WS_URL.length === 0) {
     "缺少 LIAOXIN_E2E_WS_URL。请用 scripts/e2e-chat.ps1 运行，或手动设置成 ws://<host>:<port>/ws",
   );
 }
+
+/**
+ * 断线重连用例的独立端口与起服务所需信息（均由 scripts/e2e-chat.ps1 提供）。
+ * 该用例自己起停两组真实 uvicorn，所以必须与主链路端口分开。
+ */
+const RECONNECT_HOST = process.env.LIAOXIN_E2E_RECONNECT_HOST?.trim() || "127.0.0.1";
+const RECONNECT_PORT = Number.parseInt(process.env.LIAOXIN_E2E_RECONNECT_PORT?.trim() ?? "", 10);
+const UV_PATH = process.env.LIAOXIN_E2E_UV?.trim() || "uv";
+const CORE_DIR = process.env.LIAOXIN_E2E_CORE_DIR?.trim() ?? "";
+const LOG_DIR = process.env.LIAOXIN_E2E_LOG_DIR?.trim() || join(CORE_DIR, "..", "..", ".e2e-logs");
 
 const STREAM_TIMEOUT_MS = 15_000;
 
@@ -234,7 +252,12 @@ function readEncoderFrames(): EncoderFrame[] {
 
 function makeHarness(
   handlers: ChatWsHandlers,
-  options: { dropSessionOpen?: boolean } = {},
+  options: {
+    dropSessionOpen?: boolean;
+    url?: string;
+    /** 每次建立底层 socket（含重连尝试）时回调，用于统计重连次数与间隔。 */
+    onSocketCreated?: (at: number) => void;
+  } = {},
 ): Harness {
   const frames: FrameLog[] = [];
   let resolveOpen: (() => void) | null = null;
@@ -245,8 +268,11 @@ function makeHarness(
   const client = new ChatWsClient({
     characterId: "lingxin-e2e",
     contextWindowTokens: 8192,
-    url: WS_URL,
-    factory: (url) => new LoggingSocket(url, frames, options),
+    url: options.url ?? WS_URL,
+    factory: (url) => {
+      options.onSocketCreated?.(performance.now());
+      return new LoggingSocket(url, frames, options);
+    },
     handlers: {
       ...handlers,
       onOpen: (event) => {
@@ -277,6 +303,155 @@ function firstErrorWaiter(): {
       }
     },
   };
+}
+
+// ------------------------------------------------------------------
+// 断线重连用例：在用例内部起停真实 uvicorn（复用脚本选好的独立空闲端口）
+// ------------------------------------------------------------------
+
+interface ReconnectServer {
+  label: string;
+  child: ChildProcess;
+  outLog: string;
+  errLog: string;
+  spawnError: Error | null;
+}
+
+function wallClock(): string {
+  return new Date().toISOString();
+}
+
+/** 用 `uv run uvicorn` 起一个真实服务；日志写入 .e2e-logs，避免管道阻塞。 */
+function spawnReconnectServer(label: string): ReconnectServer {
+  if (CORE_DIR.length === 0) {
+    throw new Error("缺少 LIAOXIN_E2E_CORE_DIR（由 scripts/e2e-chat.ps1 提供）");
+  }
+  const outLog = join(LOG_DIR, `reconnect-${label}.out.log`);
+  const errLog = join(LOG_DIR, `reconnect-${label}.err.log`);
+  // 直接把子进程 stdout/stderr 落到文件：不用管道，避免父进程不读时阻塞。
+  const outFd = openSync(outLog, "a");
+  const errFd = openSync(errLog, "a");
+  const child = spawn(
+    UV_PATH,
+    [
+      "run",
+      "uvicorn",
+      "app.main:app",
+      "--app-dir",
+      CORE_DIR,
+      "--host",
+      RECONNECT_HOST,
+      "--port",
+      String(RECONNECT_PORT),
+      "--log-level",
+      "info",
+    ],
+    { cwd: CORE_DIR, stdio: ["ignore", outFd, errFd], windowsHide: true },
+  );
+  const server: ReconnectServer = { label, child, outLog, errLog, spawnError: null };
+  child.on("error", (error) => {
+    server.spawnError = error;
+  });
+  return server;
+}
+
+function readLogTail(path: string, maxChars = 4000): string {
+  try {
+    const text = readFileSync(path, "utf8");
+    return text.length > maxChars ? `…${text.slice(-maxChars)}` : text;
+  } catch {
+    return "";
+  }
+}
+
+/** 等 /healthz 返回 {"status":"ok"}；uvicorn 提前退出时立刻失败并附日志。 */
+async function waitHealthy(server: ReconnectServer, timeoutMs: number): Promise<void> {
+  const url = `http://${RECONNECT_HOST}:${RECONNECT_PORT}/healthz`;
+  const deadline = performance.now() + timeoutMs;
+  let last = "尚未请求";
+  while (performance.now() < deadline) {
+    if (server.spawnError) {
+      throw new Error(`无法启动 uvicorn（${server.label}）：${server.spawnError.message}`);
+    }
+    if (server.child.exitCode !== null) {
+      throw new Error(
+        `uvicorn(${server.label}) 提前退出（exit ${server.child.exitCode}）：\n` +
+          `${readLogTail(server.errLog)}\n${readLogTail(server.outLog)}`,
+      );
+    }
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
+      if (response.ok) {
+        const body = (await response.json()) as { status?: string };
+        if (body.status === "ok") {
+          return;
+        }
+        last = `healthz=${JSON.stringify(body)}`;
+      } else {
+        last = `HTTP ${response.status}`;
+      }
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
+    }
+    await sleep(150);
+  }
+  throw new Error(
+    `uvicorn(${server.label}) /healthz 未在 ${timeoutMs}ms 就绪（最后：${last}）：\n` +
+      `${readLogTail(server.errLog)}\n${readLogTail(server.outLog)}`,
+  );
+}
+
+function killReconnectServer(server: ReconnectServer | null): void {
+  if (server === null) {
+    return;
+  }
+  const { child, label } = server;
+  if (child.exitCode !== null) {
+    console.log(`[E2E] reconnect ${label} 已自行退出（exit ${child.exitCode}）`);
+    return;
+  }
+  console.log(`[E2E] reconnect 强杀 ${label} 进程树 pid=${child.pid}`);
+  if (process.platform === "win32") {
+    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // 进程可能已退出。
+    }
+  }
+}
+
+/** 端口是否仍可建立 TCP 连接；连不上（ECONNREFUSED）视为已释放。 */
+function probePortOpen(timeoutMs = 900): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const socket = connect({ host: RECONNECT_HOST, port: RECONNECT_PORT });
+    let settled = false;
+    const finish = (open: boolean): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      socket.destroy();
+      resolve(open);
+    };
+    socket.once("connect", () => finish(true));
+    socket.once("error", () => finish(false));
+    setTimeout(() => finish(false), timeoutMs);
+  });
+}
+
+async function waitPortReleased(
+  timeoutMs: number,
+): Promise<{ released: boolean; waitedMs: number }> {
+  const startedAt = performance.now();
+  while (performance.now() - startedAt < timeoutMs) {
+    if (!(await probePortOpen())) {
+      return { released: true, waitedMs: Math.round(performance.now() - startedAt) };
+    }
+    await sleep(200);
+  }
+  return { released: false, waitedMs: Math.round(performance.now() - startedAt) };
 }
 
 beforeEach(() => {
@@ -618,6 +793,210 @@ describe("T1-4 端到端聊天链路（真实 WS 服务）", () => {
           `matchedTraceIds=${pongs.length} stillOpen=${client.phase} ` +
           `postHeartbeatDone=${done.text === "心跳之后仍然可用"}`,
       );
+    },
+  );
+
+  it(
+    "断线重连：杀真实 uvicorn → 客户端退避 → 同端口重启 → 自动重连并重发 session.open → 聊天可用",
+    { timeout: 150_000 },
+    async () => {
+      if (!Number.isInteger(RECONNECT_PORT) || RECONNECT_PORT <= 0) {
+        throw new Error("缺少 LIAOXIN_E2E_RECONNECT_PORT（由 scripts/e2e-chat.ps1 提供）");
+      }
+      const reconnectUrl = `ws://${RECONNECT_HOST}:${RECONNECT_PORT}/ws`;
+      let first: ReconnectServer | null = null;
+      let second: ReconnectServer | null = null;
+      let released = { released: false, waitedMs: 0 };
+
+      const opens: { reconnected: boolean; attempt: number; at: number }[] = [];
+      const closes: {
+        code: number;
+        reason: string;
+        manual: boolean;
+        willReconnect: boolean;
+        at: number;
+      }[] = [];
+      /** 每次底层 socket 建立的时间点：首个 + 每次重连尝试。 */
+      const socketAttempts: number[] = [];
+      const interrupted: WsInterruptedEvent[] = [];
+      const errors: WsErrorEvent[] = [];
+      const deltas: WsDeltaEvent[] = [];
+
+      let resolveFirstOpen: (() => void) | null = null;
+      const firstOpenPromise = new Promise<void>((resolve) => {
+        resolveFirstOpen = resolve;
+      });
+      let resolveReconnectOpen: ((at: number) => void) | null = null;
+      const reconnectOpenPromise = new Promise<number>((resolve) => {
+        resolveReconnectOpen = resolve;
+      });
+      let resolveClosed: ((event: { code: number; at: number }) => void) | null = null;
+      const closedPromise = new Promise<{ code: number; at: number }>((resolve) => {
+        resolveClosed = resolve;
+      });
+      let resolveDone: ((event: WsDoneEvent) => void) | null = null;
+      const donePromise = new Promise<WsDoneEvent>((resolve) => {
+        resolveDone = resolve;
+      });
+
+      const { client, frames } = makeHarness(
+        {
+          onOpen: (event) => {
+            const at = performance.now();
+            opens.push({ reconnected: event.reconnected, attempt: event.attempt, at });
+            if (event.reconnected) {
+              resolveReconnectOpen?.(at);
+            } else {
+              resolveFirstOpen?.();
+            }
+          },
+          onClose: (event) => {
+            const at = performance.now();
+            closes.push({
+              code: event.code,
+              reason: event.reason,
+              manual: event.manual,
+              willReconnect: event.willReconnect,
+              at,
+            });
+            resolveClosed?.({ code: event.code, at });
+          },
+          onInterrupted: (event) => interrupted.push(event),
+          onError: (event) => errors.push(event),
+          onDelta: (event) => deltas.push(event),
+          onDone: (event) => {
+            resolveDone?.(event);
+          },
+        },
+        { url: reconnectUrl, onSocketCreated: (at) => socketAttempts.push(at) },
+      );
+
+      try {
+        // 1) 起第一个真实 uvicorn，用真实 ChatWsClient 连接并 session.open
+        first = spawnReconnectServer("before");
+        await waitHealthy(first, 90_000);
+        console.log(
+          `[E2E] reconnect 服务A已就绪 pid=${first.child.pid} url=${reconnectUrl} ` +
+            `日志=.e2e-logs/reconnect-before.*.log`,
+        );
+
+        client.connect();
+        await withTimeout(firstOpenPromise, 15_000, "首次连接并 session.open");
+        const firstSessionOpen = frames.filter(
+          (frame) => frame.direction === "send" && frame.type === "session.open",
+        );
+        expect(firstSessionOpen.length).toBe(1);
+
+        // 2) 杀掉服务进程（模拟 WS 断线），客户端应进入重连退避
+        killReconnectServer(first);
+        first = null;
+        const killWall = wallClock();
+        const killAt = performance.now();
+        const closed = await withTimeout(closedPromise, 20_000, "断线 onClose");
+        const disconnectedWall = wallClock();
+        const disconnectDetectMs = Math.round(closed.at - killAt);
+        expect(closed.code).not.toBe(1000);
+        expect(closes.length).toBe(1);
+        expect(closes[0].manual).toBe(false);
+        expect(closes[0].willReconnect).toBe(true);
+        expect(client.phase).toBe("reconnecting");
+        // 断线时没有在途 turn：不应静默丢消息。
+        expect(interrupted).toEqual([]);
+        console.log(
+          `[E2E] reconnect 断线时间点=${disconnectedWall}（发出 kill=${killWall}，` +
+            `客户端 ${disconnectDetectMs}ms 后感知）closeCode=${closed.code} ` +
+            `phase=${client.phase} 在途turn中断=${interrupted.length}`,
+        );
+
+        // 保持约 1.5s 的“服务不可用窗口”，确保至少发生 2 次退避重连尝试。
+        await sleep(1_500);
+
+        // 3) 同一端口重新起 uvicorn，客户端应自动重连并重发 session.open
+        second = spawnReconnectServer("after");
+        await waitHealthy(second, 90_000);
+        const healthyAt = performance.now();
+        console.log(
+          `[E2E] reconnect 服务B已就绪 pid=${second.child.pid} 复用同一端口 ` +
+            `${reconnectUrl} 日志=.e2e-logs/reconnect-after.*.log`,
+        );
+
+        const reconnectedAt = await withTimeout(reconnectOpenPromise, 60_000, "自动重连");
+        // 每次底层 socket 建立都被记录：首连 1 次 + 重连尝试 N 次。
+        const retryAttempts = socketAttempts.slice(1);
+        const reconnectAttempts = retryAttempts.length;
+        const firstRetryDelayMs =
+          retryAttempts.length > 0 ? Math.round(retryAttempts[0] - closed.at) : 0;
+        const attemptIntervals = retryAttempts
+          .slice(1)
+          .map((at, index) => Math.round(at - retryAttempts[index]));
+
+        expect(opens.length).toBe(2);
+        expect(opens[1].reconnected).toBe(true);
+        expect(opens[1].attempt).toBe(reconnectAttempts);
+        expect(reconnectAttempts).toBeGreaterThanOrEqual(2);
+        expect(client.phase).toBe("open");
+
+        const resentSessionOpen = frames.filter(
+          (frame) =>
+            frame.direction === "send" && frame.type === "session.open" && frame.at >= closed.at,
+        );
+        expect(resentSessionOpen.length).toBe(1);
+        const reconnectMs = Math.round(reconnectedAt - closed.at);
+        const reconnectAfterHealthyMs = Math.round(reconnectedAt - healthyAt);
+        const connectedWall = wallClock();
+        console.log(
+          `[E2E] reconnect 重连成功时间点=${connectedWall} 断线后 ${reconnectMs}ms ` +
+            `（服务B就绪后 ${reconnectAfterHealthyMs}ms 重连成功）；` +
+            `重连尝试 ${reconnectAttempts} 次，首次退避=${firstRetryDelayMs}ms，` +
+            `相邻尝试间隔Ms=[${attemptIntervals.join(", ")}] attempt=${opens[1].attempt}；` +
+            `重发 session.open=${resentSessionOpen.length}`,
+        );
+
+        // 4) 重连后发 chat.send：必须收到新的 chat.delta… 与 chat.done
+        const text = "断线重连之后仍然可用，请确认这是新的回合。";
+        const sendAt = performance.now();
+        client.sendChat(text);
+        const doneEvent = await withTimeout(donePromise, 25_000, "重连后的 chat.done");
+
+        const postFrames = frames.filter(
+          (frame) =>
+            frame.direction === "recv" &&
+            (frame.type === "chat.delta" || frame.type === "chat.done") &&
+            frame.at >= sendAt,
+        );
+        const chunks = deltas.map((event) => event.chunk);
+        expect(postFrames.length).toBeGreaterThanOrEqual(3); // ≥2 delta + 1 done
+        expect(postFrames[postFrames.length - 1].type).toBe("chat.done");
+        expect(postFrames.filter((frame) => frame.type === "chat.done").length).toBe(1);
+        expect(deltas.length).toBeGreaterThanOrEqual(2);
+        expect(deltas.length).toBeLessThanOrEqual(3);
+        expect(chunks.join("")).toBe(text);
+        expect(doneEvent.text).toBe(text);
+        expect(doneEvent.turnId.length).toBeGreaterThan(0);
+        expect(new Set(deltas.map((event) => event.turnId))).toEqual(new Set([doneEvent.turnId]));
+        expect(errors).toEqual([]);
+        expect(client.phase).toBe("open");
+
+        console.log(
+          `[E2E] PASS reconnect port=${RECONNECT_PORT} 断线时间点=${disconnectedWall} ` +
+            `重连尝试次数=${reconnectAttempts} 尝试间隔Ms=[${attemptIntervals.join(", ")}] ` +
+            `重连成功耗时Ms=${reconnectMs} sessionOpen重发=${resentSessionOpen.length} ` +
+            `重连后turnId=${doneEvent.turnId} ` +
+            `重连后帧序列=${postFrames.map((frame) => frame.type).join(" -> ")} ` +
+            `deltas=${deltas.length} chunks=${JSON.stringify(chunks)}`,
+        );
+      } finally {
+        client.close();
+        killReconnectServer(first);
+        killReconnectServer(second);
+        released = await waitPortReleased(20_000);
+        console.log(
+          `[E2E] reconnect 收尾：客户端已关闭，两组 uvicorn 进程树已强杀，` +
+            `端口 ${RECONNECT_HOST}:${RECONNECT_PORT} 释放=${released.released}` +
+            `（等待 ${released.waitedMs}ms），残留进程=0`,
+        );
+      }
+      expect(released.released).toBe(true);
     },
   );
 });

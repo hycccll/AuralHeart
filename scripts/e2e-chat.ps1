@@ -11,7 +11,9 @@
        生成信封顶层带 traceId 的 S→C 帧夹具，供前端解析链路跨端验证；
     4. 用 `apps/desktop/e2e/chat.e2e.ts`（跑真实 `ChatWsClient`）走
        `session.open → chat.send → chat.delta ×N → chat.done`，并测立即取消、未握手、
-       取消不存在 turn、服务端编码器帧解析、>60s 真实心跳保活；
+       取消不存在 turn、服务端编码器帧解析、>60s 真实心跳保活；重连用例另用一个
+       空闲端口自起自停两组真实 uvicorn（杀服务模拟断线 → 客户端退避重连 →
+       同端口重启 → 自动重连并重发 session.open → 重连后聊天仍可用）；
     5. 无论成功失败都在 finally 里杀进程树，并断言端口释放、本仓库无残留
        uvicorn/python 进程；
     6. 打印每条收发的 type/traceId、delta 片数与延迟（由用例输出）。
@@ -25,7 +27,7 @@
   等待 /healthz 就绪的秒数，默认 30。
 
 .PARAMETER TestTimeoutSec
-  客户端用例超时秒数，默认 240（心跳用例会实等 66s）。
+  客户端用例超时秒数，默认 300（心跳用例会实等 66s，重连用例含两次 uvicorn 起停）。
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts/e2e-chat.ps1
@@ -38,7 +40,7 @@ param(
     [int]$Port = 0,
     [string]$HostName = '127.0.0.1',
     [int]$ReadyTimeoutSec = 30,
-    [int]$TestTimeoutSec = 240
+    [int]$TestTimeoutSec = 300
 )
 
 # Windows PowerShell 5.1 会把 native stderr 当错误；这里统一自行检查 exit code。
@@ -149,8 +151,9 @@ function Show-ServerLogs {
 }
 
 function Stop-E2EServer {
-    param($ServerProcess, [string]$ListenHost, [int]$PortNumber)
+    param($ServerProcess, [string]$ListenHost, [int[]]$PortNumber)
 
+    $ports = @($PortNumber | Where-Object { $_ -gt 0 })
     if ($ServerProcess -and -not $ServerProcess.HasExited) {
         Write-Host "停止 uvicorn 进程树（pid $($ServerProcess.Id)）…"
         & taskkill.exe /PID $ServerProcess.Id /T /F 2>&1 | Out-Null
@@ -167,8 +170,8 @@ function Stop-E2EServer {
     $deadline = (Get-Date).AddSeconds(15)
     do {
         $left = @(Get-E2EProcesses)
-        $busy = Test-PortBusy $ListenHost $PortNumber
-        if ($left.Count -eq 0 -and -not $busy) { break }
+        $busy = @($ports | Where-Object { Test-PortBusy $ListenHost $_ })
+        if ($left.Count -eq 0 -and $busy.Count -eq 0) { break }
         Start-Sleep -Milliseconds 300
     } while ((Get-Date) -lt $deadline)
 
@@ -180,11 +183,11 @@ function Stop-E2EServer {
     Start-Sleep -Milliseconds 500
 
     $remaining = @(Get-E2EProcesses)
-    $portBusy = Test-PortBusy $ListenHost $PortNumber
+    $busyPorts = @($ports | Where-Object { Test-PortBusy $ListenHost $_ })
     return [pscustomobject]@{
-        Clean     = ($remaining.Count -eq 0 -and -not $portBusy)
-        Remaining = $remaining
-        PortBusy  = $portBusy
+        Clean      = ($remaining.Count -eq 0 -and $busyPorts.Count -eq 0)
+        Remaining  = $remaining
+        BusyPorts  = $busyPorts
     }
 }
 
@@ -235,6 +238,21 @@ elseif ($Port -eq 8787) {
 if (Test-PortBusy $HostName $Port) {
     throw "端口 ${HostName}:$Port 已被占用；请换端口或先清理进程。"
 }
+
+# 断线重连用例会在用例内部自己起停两组 uvicorn，因此单独占一个空闲端口，
+# 避免影响主链路的常驻服务与后面其他用例。
+$reconnectPort = 0
+for ($i = 0; $i -lt 20; $i++) {
+    $candidate = Get-FreeTcpPort $HostName
+    if ($candidate -ne $Port -and $candidate -ne 8787) {
+        $reconnectPort = $candidate
+        break
+    }
+}
+if ($reconnectPort -le 0) {
+    throw '无法选到与主端口不同的空闲端口供断线重连用例使用。'
+}
+Write-Host "断线重连用例独立端口：$HostName`:$reconnectPort（用例内自起自停两组 uvicorn）"
 
 $wsUrl = "ws://${HostName}:$Port/ws"
 $healthUrl = "http://${HostName}:$Port/healthz"
@@ -309,8 +327,15 @@ try {
     Write-Step '4/6 运行前端真实 WS 客户端用例（vitest e2e）'
     $env:LIAOXIN_E2E_WS_URL = $wsUrl
     $env:LIAOXIN_E2E_ENCODER_FRAMES = $framesFile
+    # 断线重连用例：自行起停真实 uvicorn，复用脚本选好的独立端口与 uv/core 路径。
+    $env:LIAOXIN_E2E_RECONNECT_HOST = $HostName
+    $env:LIAOXIN_E2E_RECONNECT_PORT = "$reconnectPort"
+    $env:LIAOXIN_E2E_UV = (Get-Command uv).Source
+    $env:LIAOXIN_E2E_CORE_DIR = $coreDir
+    $env:LIAOXIN_E2E_LOG_DIR = $logDir
     Write-Host "LIAOXIN_E2E_WS_URL=$env:LIAOXIN_E2E_WS_URL"
     Write-Host "LIAOXIN_E2E_ENCODER_FRAMES=$env:LIAOXIN_E2E_ENCODER_FRAMES"
+    Write-Host "LIAOXIN_E2E_RECONNECT_PORT=$env:LIAOXIN_E2E_RECONNECT_PORT"
     $vitestEntry = Join-Path $desktopDir 'node_modules\vitest\vitest.mjs'
     if (-not (Test-Path -LiteralPath $vitestEntry)) {
         throw "找不到 vitest 入口：$vitestEntry（请先 npm ci）"
@@ -352,7 +377,8 @@ try {
         '[E2E] PASS no-handshake',
         '[E2E] PASS cancel-missing',
         '[E2E] PASS encoder-frames',
-        '[E2E] PASS heartbeat'
+        '[E2E] PASS heartbeat',
+        '[E2E] PASS reconnect'
     )
     foreach ($marker in $requiredMarkers) {
         if ($testText.IndexOf($marker, [System.StringComparison]::Ordinal) -lt 0) {
@@ -362,7 +388,7 @@ try {
 
     # ------------------------------------------------------------ 关键证据
     Write-Step '5/6 关键证据（type / traceId / 片数 / 延迟 / 心跳）'
-    foreach ($line in @($testText -split "`r?`n" | Where-Object { $_ -match '\[E2E\] (PASS|send|←|→)' })) {
+    foreach ($line in @($testText -split "`r?`n" | Where-Object { $_ -match '\[E2E\] (PASS|send|reconnect|←|→)' })) {
         Write-Host $line
     }
 
@@ -376,14 +402,16 @@ catch {
 finally {
     # ------------------------------------------------------------ 收尾
     Write-Step '6/6 收尾：杀进程树并检查残留'
-    $cleanup = Stop-E2EServer -ServerProcess $server -ListenHost $HostName -PortNumber $Port
+    $cleanup = Stop-E2EServer -ServerProcess $server -ListenHost $HostName -PortNumber @($Port, $reconnectPort)
     $after = @(Get-E2EProcesses)
     Write-Host "收尾后本仓库相关进程：$($after.Count) 个"
     Write-Host (Format-E2EProcesses $after)
-    Write-Host "端口 ${HostName}:$Port 仍被占用：$($cleanup.PortBusy)"
+    $portReport = (@($Port, $reconnectPort) | ForEach-Object { "$_=$(Test-PortBusy $HostName $_)" }) -join ', '
+    Write-Host "端口占用检查（$HostName，true=仍被占用）：$portReport"
     if (-not $cleanup.Clean) {
         Write-Host '仍有残留进程或端口未释放：' -ForegroundColor Red
         Write-Host (Format-E2EProcesses $cleanup.Remaining) -ForegroundColor Red
+        Write-Host "未释放端口：$($cleanup.BusyPorts -join ', ')" -ForegroundColor Red
         $script:ExitCode = 1
     }
     else {

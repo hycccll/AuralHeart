@@ -141,7 +141,8 @@ pre-commit run ruff -a           # 只跑某个 hook
 |---|---|
 | `frontend` | Node 22 + `npm ci` → `npm run lint` → `npm run typecheck` → `npm test` → `npx --no-install vite build` |
 | `backend` | Python 3.11 + `astral-sh/setup-uv` → `uv sync --frozen` → `uv run ruff check .` → `uv run ruff format --check .` → `uv run mypy .` → `uv run pytest -q` |
-| `ci`（汇总） | 依赖前两个 job，`if: always()`；任一失败则汇总失败。建议作为分支保护的 required check |
+| `rust` | Rust stable + rustfmt/clippy（另装 Tauri 2 的 Linux 系统依赖）→ `cargo fmt --check` → `cargo clippy -- -D warnings` → `cargo test`（`apps/desktop/src-tauri`） |
+| `ci`（汇总） | 依赖 frontend/backend/rust 三个 job，`if: always()`；任一失败则汇总失败。建议作为分支保护的 required check |
 
 要点：
 
@@ -175,8 +176,8 @@ pre-commit run ruff -a           # 只跑某个 hook
   复跑；首次接入远程后必须人工确认 Actions 全绿。
 - **Node 版本差异**：本机 Node 26，CI 固定 Node 22 LTS；若未来依赖要求更高版本，需同步修改
   workflow 与 `engines` 声明。
-- **Tauri/Rust 未进 CI**：`vite build` 只验证 Web 产物；Rust 侧 `cargo check` / `tauri build` 需要
-  额外系统依赖与较长时间，等打包任务（T8-1）再评估是否加独立 job。
+- **Tauri/Rust**：`cargo fmt/clippy/test` 已进 CI（`rust` job，T0-5c）；完整 `tauri build` 打包
+  仍耗时且需签名等配置，等打包任务（T8-1）再评估是否加独立 job。
 - **GitHub 不可达时的 pre-commit**：本机用本地 hook 方案；换官方 hook 仓库需要能访问 GitHub。
 - **依赖安全告警**：`npm audit` 报告 3 个 dev 依赖告警（1 moderate + 2 critical，来自 Vitest 3 的
   传递依赖 `@vitest/mocker` / `tinypool`，涉及测试运行时，不进入前端产物）。修复需升级到 Vitest 5

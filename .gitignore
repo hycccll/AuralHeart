@@ -17,6 +17,12 @@ __pycache__/
 # sidecar 运行日志（T0-4）
 .sidecar-logs/
 
+# 工作区本地构建缓存（T0-4 缓存就近化：cargo/uv/pip/npm）
+.cache/
+
+# WebView2 用户数据（T0-4：窗口构建时指向仓库内，见 apps/desktop/src-tauri/src/lib.rs）
+apps/desktop/.webview2/
+
 # 私有素材：内容不入库，仅保留目录占位
 assets/private/*
 !assets/private/.gitkeep

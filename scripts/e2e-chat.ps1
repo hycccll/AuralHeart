@@ -5,14 +5,16 @@
 
 .DESCRIPTION
   步骤：
-    1. 预检 uv/npm/node（Node 22+ 全局 WebSocket）与依赖安装（uv sync）；
+    1. 预检 uv/node（Node 22+ 全局 WebSocket）与依赖安装（uv sync）；
     2. 选一个空闲端口（默认自动，绝不占用 8787），用 `uv run uvicorn` 起真实服务；
-    3. 等 /healthz 就绪后，用 `apps/desktop/e2e/chat.e2e.test.ts`（跑真实
-       `ChatWsClient`）走 `session.open → chat.send → chat.delta ×N → chat.done`，
-       并测立即取消、未握手、取消不存在 turn；
-    4. 无论成功失败都在 finally 里杀进程树，并断言端口释放、本仓库无残留
+    3. 等 /healthz 就绪后，用 `scripts/e2e_ws_frames.py`（真实 encode_server_message）
+       生成信封顶层带 traceId 的 S→C 帧夹具，供前端解析链路跨端验证；
+    4. 用 `apps/desktop/e2e/chat.e2e.ts`（跑真实 `ChatWsClient`）走
+       `session.open → chat.send → chat.delta ×N → chat.done`，并测立即取消、未握手、
+       取消不存在 turn、服务端编码器帧解析、>60s 真实心跳保活；
+    5. 无论成功失败都在 finally 里杀进程树，并断言端口释放、本仓库无残留
        uvicorn/python 进程；
-    5. 打印每条收发的 type/traceId、delta 片数与延迟（由用例输出）。
+    6. 打印每条收发的 type/traceId、delta 片数与延迟（由用例输出）。
 
   日志保留在仓库根 `.e2e-logs/`（已 gitignore）。非零退出表示失败。
 
@@ -23,7 +25,7 @@
   等待 /healthz 就绪的秒数，默认 30。
 
 .PARAMETER TestTimeoutSec
-  客户端用例超时秒数，默认 120。
+  客户端用例超时秒数，默认 240（心跳用例会实等 66s）。
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts/e2e-chat.ps1
@@ -36,7 +38,7 @@ param(
     [int]$Port = 0,
     [string]$HostName = '127.0.0.1',
     [int]$ReadyTimeoutSec = 30,
-    [int]$TestTimeoutSec = 120
+    [int]$TestTimeoutSec = 240
 )
 
 # Windows PowerShell 5.1 会把 native stderr 当错误；这里统一自行检查 exit code。
@@ -55,6 +57,7 @@ $serverOut = Join-Path $logDir 'uvicorn.out.log'
 $serverErr = Join-Path $logDir 'uvicorn.err.log'
 $testOut = Join-Path $logDir 'vitest.out.log'
 $testErr = Join-Path $logDir 'vitest.err.log'
+$framesFile = Join-Path $logDir 'encoder-frames.jsonl'
 
 function Write-Step([string]$Message) {
     Write-Host "`n=== $Message ===" -ForegroundColor Cyan
@@ -186,7 +189,7 @@ function Stop-E2EServer {
 }
 
 # ---------------------------------------------------------------- 预检
-Write-Step '0/5 预检'
+Write-Step '0/6 预检'
 Assert-Command uv '需要 uv 运行 Python core：https://docs.astral.sh/uv/'
 Assert-Command node '需要 Node.js（Node 22+，提供全局 WebSocket）。'
 
@@ -214,7 +217,9 @@ try {
 finally { Pop-Location }
 
 if (Test-Path -LiteralPath $logDir) {
-    Get-ChildItem -LiteralPath $logDir -Filter '*.log' -File | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $logDir -File |
+        Where-Object { $_.Extension -in @('.log', '.jsonl') } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
 }
 else {
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
@@ -238,7 +243,7 @@ $server = $null
 
 try {
     # ------------------------------------------------------------ 启动服务
-    Write-Step '1/5 启动真实 uvicorn（FastAPI + WS）'
+    Write-Step '1/6 启动真实 uvicorn（FastAPI + WS）'
     $before = @(Get-E2EProcesses)
     Write-Host "启动前本仓库相关进程：$($before.Count) 个"
     Write-Host "监听：$HostName`:$Port  WS：$wsUrl"
@@ -255,7 +260,7 @@ try {
     Write-Host "uvicorn 进程 pid=$($server.Id)（父进程 uv；日志 .e2e-logs/uvicorn.*.log）"
 
     # ------------------------------------------------------------ 等待就绪
-    Write-Step '2/5 等待 /healthz 就绪'
+    Write-Step '2/6 等待 /healthz 就绪'
     $deadline = (Get-Date).AddSeconds($ReadyTimeoutSec)
     $health = $null
     while ((Get-Date) -lt $deadline) {
@@ -279,10 +284,33 @@ try {
     Write-Host "运行中本仓库相关进程：$($during.Count) 个"
     Write-Host (Format-E2EProcesses $during)
 
+    # ------------------------------------------------------------ 生成编码器夹具
+    Write-Step '3/6 用真实服务端编码器生成 S→C 帧夹具'
+    $framesScript = Join-Path $root 'scripts\e2e_ws_frames.py'
+    if (-not (Test-Path -LiteralPath $framesScript)) {
+        throw "找不到编码器夹具脚本：$framesScript"
+    }
+    Push-Location $coreDir
+    try {
+        & uv run python $framesScript $framesFile
+        if ($LASTEXITCODE -ne 0) { throw "生成服务端编码器帧失败（exit $LASTEXITCODE）" }
+    }
+    finally { Pop-Location }
+    if (-not (Test-Path -LiteralPath $framesFile)) {
+        throw "服务端编码器帧未生成：$framesFile"
+    }
+    Write-Host "编码器帧：$framesFile"
+    Get-Content -LiteralPath $framesFile -Encoding UTF8 | ForEach-Object {
+        $label = ($_ -split "`t", 2)[0]
+        Write-Host "  encoded type=$label"
+    }
+
     # ------------------------------------------------------------ 跑客户端用例
-    Write-Step '3/5 运行前端真实 WS 客户端用例（vitest e2e）'
+    Write-Step '4/6 运行前端真实 WS 客户端用例（vitest e2e）'
     $env:LIAOXIN_E2E_WS_URL = $wsUrl
+    $env:LIAOXIN_E2E_ENCODER_FRAMES = $framesFile
     Write-Host "LIAOXIN_E2E_WS_URL=$env:LIAOXIN_E2E_WS_URL"
+    Write-Host "LIAOXIN_E2E_ENCODER_FRAMES=$env:LIAOXIN_E2E_ENCODER_FRAMES"
     $vitestEntry = Join-Path $desktopDir 'node_modules\vitest\vitest.mjs'
     if (-not (Test-Path -LiteralPath $vitestEntry)) {
         throw "找不到 vitest 入口：$vitestEntry（请先 npm ci）"
@@ -322,7 +350,9 @@ try {
         '[E2E] PASS stream',
         '[E2E] PASS cancel',
         '[E2E] PASS no-handshake',
-        '[E2E] PASS cancel-missing'
+        '[E2E] PASS cancel-missing',
+        '[E2E] PASS encoder-frames',
+        '[E2E] PASS heartbeat'
     )
     foreach ($marker in $requiredMarkers) {
         if ($testText.IndexOf($marker, [System.StringComparison]::Ordinal) -lt 0) {
@@ -331,7 +361,7 @@ try {
     }
 
     # ------------------------------------------------------------ 关键证据
-    Write-Step '4/5 关键证据（type / traceId / 片数 / 延迟）'
+    Write-Step '5/6 关键证据（type / traceId / 片数 / 延迟 / 心跳）'
     foreach ($line in @($testText -split "`r?`n" | Where-Object { $_ -match '\[E2E\] (PASS|send|←|→)' })) {
         Write-Host $line
     }
@@ -345,7 +375,7 @@ catch {
 }
 finally {
     # ------------------------------------------------------------ 收尾
-    Write-Step '5/5 收尾：杀进程树并检查残留'
+    Write-Step '6/6 收尾：杀进程树并检查残留'
     $cleanup = Stop-E2EServer -ServerProcess $server -ListenHost $HostName -PortNumber $Port
     $after = @(Get-E2EProcesses)
     Write-Host "收尾后本仓库相关进程：$($after.Count) 个"
@@ -363,7 +393,7 @@ finally {
 
 if ($script:ExitCode -eq 0) {
     Write-Host "`nE2E 通过：$wsUrl" -ForegroundColor Green
-    Write-Host '日志：.e2e-logs/uvicorn.out.log、uvicorn.err.log、vitest.out.log、vitest.err.log'
+    Write-Host '日志：.e2e-logs/uvicorn.out.log、uvicorn.err.log、vitest.out.log、vitest.err.log、encoder-frames.jsonl'
 }
 else {
     Write-Host "`nE2E 失败：$wsUrl" -ForegroundColor Red

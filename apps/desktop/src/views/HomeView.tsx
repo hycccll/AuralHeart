@@ -145,9 +145,7 @@ export default function HomeView() {
             </button>
           </div>
           {checkNote ? (
-            <p className="whitespace-pre-line text-[11px] text-slate-500">
-              探测结果：{checkNote}
-            </p>
+            <p className="whitespace-pre-line text-[11px] text-slate-500">探测结果：{checkNote}</p>
           ) : null}
           {sidecarInfo?.message ? (
             <p className="whitespace-pre-line text-[11px] text-slate-500">

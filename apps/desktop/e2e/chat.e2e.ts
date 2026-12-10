@@ -16,11 +16,15 @@
  * 测试在 Node 侧运行，使用 Node 22+ 的全局 `WebSocket`；`LoggingSocket` 只做
  * 收发帧观测（记录 type/traceId），业务收发仍全部经过 `ChatWsClient`。
  */
+import { readFileSync } from "node:fs";
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { parseIncomingJson, type ServerMessage } from "../src/api/protocol";
 import {
   ChatWsClient,
   type ChatWsHandlers,
+  type WsCloseEvent,
   type WsDeltaEvent,
   type WsDoneEvent,
   type WsErrorEvent,
@@ -44,6 +48,8 @@ interface FrameLog {
   type: string;
   /** 信封顶层 traceId；客户端业务帧不设置，服务端 S→C 帧必带。 */
   traceId: string | null;
+  /** 原始 JSON 文本，供 parseIncomingJson 直接验证真实线上帧。 */
+  text: string;
   raw: Record<string, unknown>;
 }
 
@@ -155,11 +161,75 @@ class LoggingSocket implements WsSocketLike {
     }
     const type = typeof raw.type === "string" ? raw.type : "(missing)";
     const traceId = typeof raw.traceId === "string" ? raw.traceId : null;
-    this.frames.push({ direction, at: performance.now(), type, traceId, raw });
+    this.frames.push({ direction, at: performance.now(), type, traceId, text: data, raw });
     const arrow = direction === "send" ? "→" : "←";
     const shownTraceId = traceId ?? (direction === "send" ? "客户端未设置" : "(缺失)");
     console.log(`[E2E] ${arrow} ${type} traceId=${shownTraceId}`);
   }
+}
+
+/** 纯脚本 WebSocket：把服务端编码器产出的真实 JSON 文本直接喂给 ChatWsClient 的帧处理。 */
+class ScriptedSocket implements WsSocketLike {
+  readyState = 0;
+  readonly sent: string[] = [];
+  onopen: ((event: unknown) => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: ((event: { code: number; reason: string; wasClean: boolean }) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+
+  send(data: string): void {
+    if (this.readyState !== 1) {
+      throw new Error("ScriptedSocket: send before open");
+    }
+    this.sent.push(data);
+  }
+
+  close(): void {
+    this.readyState = 3;
+  }
+
+  open(): void {
+    this.readyState = 1;
+    this.onopen?.({});
+  }
+
+  receive(text: string): void {
+    this.onmessage?.({ data: text });
+  }
+}
+
+interface EncoderFrame {
+  label: string;
+  /** 服务端编码器产出的原始 JSON 字符串（保留顶层 traceId）。 */
+  text: string;
+  raw: Record<string, unknown>;
+}
+
+/** 读取 scripts/e2e-chat.ps1 用真实 encode_server_message 生成的服务端帧夹具。 */
+function readEncoderFrames(): EncoderFrame[] {
+  const file = process.env.LIAOXIN_E2E_ENCODER_FRAMES?.trim() ?? "";
+  if (file.length === 0) {
+    throw new Error("缺少 LIAOXIN_E2E_ENCODER_FRAMES（由 scripts/e2e-chat.ps1 生成）");
+  }
+  const content = readFileSync(file, "utf8").trim();
+  return content
+    .split(/\r?\n/)
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const tab = line.indexOf("\t");
+      if (tab <= 0) {
+        throw new Error(`服务端编码器帧格式错误（期望 label<TAB>json）：${line}`);
+      }
+      const parsed: unknown = JSON.parse(line.slice(tab + 1));
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new Error(`服务端编码器帧不是 JSON 对象：${line}`);
+      }
+      return {
+        label: line.slice(0, tab),
+        text: line.slice(tab + 1),
+        raw: parsed as Record<string, unknown>,
+      };
+    });
 }
 
 function makeHarness(
@@ -223,6 +293,8 @@ describe("T1-4 端到端聊天链路（真实 WS 服务）", () => {
   it("session.open → chat.send → 多个 chat.delta（顺序/拼接）→ chat.done", async () => {
     const text = "你好呀，今天想和你聊聊最近发生的小事，顺便确认流式回显的顺序。";
     const deltas: WsDeltaEvent[] = [];
+    const messages: ServerMessage[] = [];
+    const errors: WsErrorEvent[] = [];
     let resolveDone: ((event: WsDoneEvent) => void) | null = null;
     const donePromise = new Promise<WsDoneEvent>((resolve) => {
       resolveDone = resolve;
@@ -232,7 +304,11 @@ describe("T1-4 端到端聊天链路（真实 WS 服务）", () => {
     const { client, frames, waitOpen } = makeHarness({
       onDelta: (event) => deltas.push(event),
       onDone: (event) => resolveDone?.(event),
-      onError: (event) => errorWaiter.apply(event),
+      onMessage: (message) => messages.push(message),
+      onError: (event) => {
+        errors.push(event);
+        errorWaiter.apply(event);
+      },
     });
 
     client.connect();
@@ -268,6 +344,15 @@ describe("T1-4 端到端聊天链路（真实 WS 服务）", () => {
     expect([...traceIds][0]).toBeTruthy();
     expect(deltaFrames.every((frame) => payloadString(frame, "turnId") === done.turnId)).toBe(true);
 
+    // 跨端：uvicorn 实际发出的原始 JSON（encode_server_message 产物）经 ChatWsClient
+    // 的帧处理（先摘信封顶层 traceId 再 parseIncoming）全部解析并分发成功。
+    expect(messages.length).toBe(recvChatFrames.length);
+    expect(messages.map((message) => message.type)).toEqual(
+      recvChatFrames.map((frame) => frame.type),
+    );
+    expect(messages.every((message) => !("traceId" in message))).toBe(true);
+    expect(errors).toEqual([]);
+
     const totalLatencyMs = Math.round((doneFrame?.at ?? performance.now()) - sendAt);
     const firstDeltaMs = Math.round(firstDeltaAt - sendAt);
     console.log(
@@ -286,6 +371,7 @@ describe("T1-4 端到端聊天链路（真实 WS 服务）", () => {
     });
     let doneSeen = false;
     const errorWaiter = firstErrorWaiter();
+    const allErrors: WsErrorEvent[] = [];
     let cancelledError: WsErrorEvent | null = null;
 
     const { client, frames, waitOpen } = makeHarness({
@@ -299,6 +385,7 @@ describe("T1-4 端到端聊天链路（真实 WS 服务）", () => {
         doneSeen = true;
       },
       onError: (event) => {
+        allErrors.push(event);
         if (event.code === "cancelled") {
           cancelledError = event;
           errorWaiter.apply(event);
@@ -345,6 +432,9 @@ describe("T1-4 端到端聊天链路（真实 WS 服务）", () => {
     expect(afterError).toEqual([]);
     expect(afterCancel.length).toBeLessThanOrEqual(1); // 至多一帧在途 delta
     expect(cancelled.code).toBe("cancelled");
+    // 服务端 error 帧（顶层 traceId）走业务错误分支，不能被前端误报成 protocol_error。
+    expect(allErrors.map((event) => event.code)).toEqual(["cancelled"]);
+    expect(allErrors.some((event) => event.code === "protocol_error")).toBe(false);
 
     console.log(
       `[E2E] PASS cancel turnId=${firstDelta.turnId} deltasBeforeCancel=${deltas.length} ` +
@@ -403,4 +493,131 @@ describe("T1-4 端到端聊天链路（真实 WS 服务）", () => {
 
     console.log(`[E2E] PASS cancel-missing code=${error.code} message=${error.message}`);
   });
+
+  it("真实服务端编码器帧（顶层 traceId）→ 前端解析/分发：业务正确、error 不误报 protocol_error", () => {
+    const encoderFrames = readEncoderFrames();
+    const byLabel = new Map(encoderFrames.map((frame) => [frame.label, frame]));
+    expect([...byLabel.keys()]).toEqual(["chat.delta", "chat.done", "error"]);
+
+    for (const frame of encoderFrames) {
+      // 服务端编码器把 traceId 放在信封顶层，payload 内没有 traceId。
+      expect(typeof frame.raw.traceId).toBe("string");
+      expect(frame.raw.traceId).not.toBe("");
+      const payload = frame.raw.payload;
+      expect(typeof payload).toBe("object");
+      expect(payload).not.toBeNull();
+      expect((payload as Record<string, unknown>).traceId).toBeUndefined();
+
+      // parseIncomingJson 只做 schema 校验（传输层 traceId 由 ChatWsClient 先摘除）；
+      // 摘掉 traceId 后，同一编码器产物应能通过前端 schema 校验。
+      const wire = { ...frame.raw };
+      delete wire.traceId;
+      const parsed = parseIncomingJson(JSON.stringify(wire));
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) {
+        throw new Error(`服务端编码器帧被前端拒绝：${parsed.error.message}`);
+      }
+      expect(parsed.message.type).toBe(frame.label);
+      expect("traceId" in parsed.message).toBe(false);
+    }
+
+    // 把同一批真实编码器产物喂给 ChatWsClient 的帧处理，验证业务分发与错误分支。
+    const socket = new ScriptedSocket();
+    const deltas: WsDeltaEvent[] = [];
+    const messages: ServerMessage[] = [];
+    const errors: WsErrorEvent[] = [];
+    let done: WsDoneEvent | null = null;
+    const client = new ChatWsClient({
+      characterId: "lingxin-e2e",
+      contextWindowTokens: 8192,
+      url: WS_URL,
+      factory: () => socket,
+      handlers: {
+        onDelta: (event) => deltas.push(event),
+        onDone: (event) => {
+          done = event;
+        },
+        onError: (event) => errors.push(event),
+        onMessage: (message) => messages.push(message),
+      },
+    });
+    clients.push(client);
+    client.connect();
+    socket.open();
+    for (const frame of encoderFrames) {
+      socket.receive(frame.text);
+    }
+
+    expect(deltas.map((event) => event.chunk)).toEqual(["编码器帧"]);
+    // 赋值发生在同步回调里，TS 控制流看不到，这里显式取当前值。
+    const doneEvent = done as WsDoneEvent | null;
+    expect(doneEvent).not.toBeNull();
+    expect(doneEvent?.turnId).toBe("turn-e2e-encoder");
+    expect(doneEvent?.messageId).toBe("msg-e2e-encoder");
+    expect(doneEvent?.text).toBe("编码器帧");
+    expect(errors.length).toBe(1);
+    expect(errors[0].code).toBe("not_found");
+    expect(errors[0].severity).toBe("error");
+    expect(errors.some((event) => event.code === "protocol_error")).toBe(false);
+    expect(messages.length).toBe(encoderFrames.length);
+    expect(messages.every((message) => !("traceId" in message))).toBe(true);
+
+    console.log(
+      `[E2E] PASS encoder-frames count=${encoderFrames.length} ` +
+        `traceIds=${encoderFrames.map((frame) => String(frame.raw.traceId)).join(",")} ` +
+        `businessDispatch=chat.delta+chat.done errorCode=${errors[0].code} protocolError=false`,
+    );
+  });
+
+  it(
+    "心跳：真实服务端 ping → 前端 pong，超过 60s 静默窗口不断开且仍可聊天",
+    { timeout: 120_000 },
+    async () => {
+      const errors: WsErrorEvent[] = [];
+      let close: WsCloseEvent | null = null;
+      let resolveDone: ((event: WsDoneEvent) => void) | null = null;
+      const donePromise = new Promise<WsDoneEvent>((resolve) => {
+        resolveDone = resolve;
+      });
+
+      const { client, frames, waitOpen } = makeHarness({
+        onClose: (event) => {
+          close = event;
+        },
+        onError: (event) => errors.push(event),
+        onDone: (event) => resolveDone?.(event),
+      });
+
+      client.connect();
+      await withTimeout(waitOpen, 5000, "连接并发送 session.open");
+      const connectedAt = performance.now();
+      // 服务端默认 heartbeat_interval_s=20、heartbeat_timeout_s=60；
+      // 等 66s 覆盖 3 次服务端 ping。若前端不回 pong，服务端会在约 60s 静默后 close(1001)。
+      await sleep(66_000);
+      const elapsedMs = Math.round(performance.now() - connectedAt);
+      const pings = frames.filter((frame) => frame.direction === "recv" && frame.type === "ping");
+      const pongs = frames.filter((frame) => frame.direction === "send" && frame.type === "pong");
+
+      expect(close).toBeNull();
+      expect(client.phase).toBe("open");
+      expect(errors).toEqual([]);
+      expect(pings.length).toBeGreaterThanOrEqual(3);
+      expect(pongs.length).toBeGreaterThanOrEqual(3);
+      for (const pong of pongs) {
+        expect(pong.traceId).toBeTruthy();
+        expect(pings.some((ping) => ping.traceId === pong.traceId)).toBe(true);
+      }
+
+      // 连接不仅没断，还能继续走完整聊天链路。
+      client.sendChat("心跳之后仍然可用");
+      const done = await withTimeout(donePromise, 10_000, "心跳后的 chat.done");
+      expect(done.text).toBe("心跳之后仍然可用");
+
+      console.log(
+        `[E2E] PASS heartbeat elapsedMs=${elapsedMs} pings=${pings.length} pongs=${pongs.length} ` +
+          `matchedTraceIds=${pongs.length} stillOpen=${client.phase} ` +
+          `postHeartbeatDone=${done.text === "心跳之后仍然可用"}`,
+      );
+    },
+  );
 });

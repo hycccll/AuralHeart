@@ -5,15 +5,15 @@ P0 阶段 Rust 只负责窗口与 sidecar 生命周期，业务逻辑在 `servic
 
 ## 技术栈与版本
 
-| 项 | 版本（本仓库锁定） |
-|---|---|
-| Tauri | 2（crate `tauri` 2.x，CLI `@tauri-apps/cli` 2.13.0） |
-| React | 18.3.1（react-dom 同级） |
-| TypeScript | 5.6.3（`strict`、`noUnusedLocals`） |
-| 构建 | Vite 6.4.6 + `@vitejs/plugin-react` 4.7.0 |
-| 状态管理 | zustand 5.1.0 |
-| 样式 | **Tailwind CSS 3.4.19**（PostCSS 8 + autoprefixer；未引入其它 UI 组件库） |
-| Lint | ESLint 9.39.5（flat config）+ typescript-eslint 8 |
+| 项         | 版本（本仓库锁定）                                                        |
+| ---------- | ------------------------------------------------------------------------- |
+| Tauri      | 2（crate `tauri` 2.x，CLI `@tauri-apps/cli` 2.13.0）                      |
+| React      | 18.3.1（react-dom 同级）                                                  |
+| TypeScript | 5.6.3（`strict`、`noUnusedLocals`）                                       |
+| 构建       | Vite 6.4.6 + `@vitejs/plugin-react` 4.7.0                                 |
+| 状态管理   | zustand 5.1.0                                                             |
+| 样式       | **Tailwind CSS 3.4.19**（PostCSS 8 + autoprefixer；未引入其它 UI 组件库） |
+| Lint       | ESLint 9.39.5（flat config）+ typescript-eslint 8                         |
 
 > Tailwind 选 v3：配置式 `tailwind.config.js` 与 P0 的极简需求匹配，后续可整体迁到 v4。
 

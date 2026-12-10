@@ -47,8 +47,9 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1
 # 无 GUI 冒烟：拉起 sidecar → /healthz → 杀进程 → 无残留 + 端口占用错误路径
 powershell -ExecutionPolicy Bypass -File scripts/smoke-sidecar.ps1
 
-# 端到端聊天链路：真实 uvicorn + 前端真实 WS 客户端，验证流式回显与取消；
-# 自动选空闲端口（不用 8787），跑完杀进程并检查无残留，日志在 .e2e-logs/
+# 端到端聊天链路：真实 uvicorn + 前端真实 WS 客户端，验证流式回显、取消、
+# 服务端编码器帧跨端解析与 >60s 心跳保活（实等约 70s）；自动选空闲端口（不用 8787），
+# 跑完杀进程并检查无残留，日志在 .e2e-logs/
 powershell -ExecutionPolicy Bypass -File scripts/e2e-chat.ps1
 
 # 全量门禁（E2E 默认不跑，加 -WithE2E 才执行）

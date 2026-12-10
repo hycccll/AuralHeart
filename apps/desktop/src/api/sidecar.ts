@@ -40,10 +40,7 @@ function delay(ms: number): Promise<void> {
  * 等待 core 可用：Tauri 里先看 Rust 状态（失败立即报可读原因），
  * 再用 /healthz 确认；浏览器直开时退化为纯 HTTP 轮询。
  */
-export async function waitForCoreReady(
-  timeoutMs = 25_000,
-  intervalMs = 400,
-): Promise<CoreHealth> {
+export async function waitForCoreReady(timeoutMs = 25_000, intervalMs = 400): Promise<CoreHealth> {
   const deadline = Date.now() + timeoutMs;
   let lastStatus: SidecarStatus | null = null;
   let lastError: unknown = null;

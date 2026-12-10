@@ -15,7 +15,7 @@ payload 模型透传任意 JSON 对象，不臆造业务字段；待对应任务
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated, Any, ClassVar, Literal, Union, get_args
+from typing import Annotated, Any, ClassVar, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -385,23 +385,59 @@ MESSAGE_DIRECTIONS: dict[str, Direction] = {
 }
 
 #: 按 type 判别的 C→S 信封联合，供 WS 服务端只接受客户端消息时使用。
-# 动态 union（元组展开）无法静态表达，故先绑定到 Any 变量，运行时仍是 Union[元组]。
-_CLIENT_MESSAGE_UNION: Any = Union[tuple(CLIENT_MESSAGE_MODELS)]  # noqa: UP007
+# Python 的静态联合无法由运行时元组展开得到，故显式列出全部模型；
+# 下方 _assert_union_matches 在导入时校验它与模型清单不漂移。
+ClientMessageUnion = (
+    SessionOpen
+    | ChatSend
+    | ChatCancel
+    | ActionDone
+    | MemoryList
+    | MemoryDelete
+    | MemoryExport
+    | SettingsGet
+    | SettingsPatch
+)
 ClientMessage = Annotated[
-    _CLIENT_MESSAGE_UNION,
+    ClientMessageUnion,
     Field(discriminator="type"),
 ]
 
 #: 按 type 判别的 S→C 信封联合，供前端/测试只接受服务端消息时使用。
-_SERVER_MESSAGE_UNION: Any = Union[tuple(SERVER_MESSAGE_MODELS)]  # noqa: UP007
+ServerMessageUnion = (
+    ChatDelta
+    | ChatDone
+    | ToolStatus
+    | EmotionUpdate
+    | MemoryDebug
+    | WorldSnapshot
+    | ActionStart
+    | ErrorMessage
+)
 ServerMessage = Annotated[
-    _SERVER_MESSAGE_UNION,
+    ServerMessageUnion,
     Field(discriminator="type"),
 ]
 
 #: 按 type 判别的全量信封联合（自动识别方向）。
-_MESSAGE_UNION: Any = Union[tuple(MESSAGE_MODELS)]  # noqa: UP007
+MessageUnion = ClientMessageUnion | ServerMessageUnion
 Message = Annotated[
-    _MESSAGE_UNION,
+    MessageUnion,
     Field(discriminator="type"),
 ]
+
+
+def _assert_union_matches(
+    union: object,
+    models: tuple[type[BaseModel], ...],
+    label: str,
+) -> None:
+    """保证静态联合与运行时模型清单逐项、同序一致，防止两处清单漂移。"""
+    members = get_args(union)
+    if members != models:
+        raise RuntimeError(f"{label} 的静态联合与模型清单不一致：{members!r} != {models!r}")
+
+
+_assert_union_matches(ClientMessageUnion, CLIENT_MESSAGE_MODELS, "ClientMessage")
+_assert_union_matches(ServerMessageUnion, SERVER_MESSAGE_MODELS, "ServerMessage")
+_assert_union_matches(MessageUnion, MESSAGE_MODELS, "Message")

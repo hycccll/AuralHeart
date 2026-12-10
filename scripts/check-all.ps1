@@ -27,6 +27,10 @@
   后端只自动修 ruff lint 与 ruff format（等价于 ruff check --fix + ruff format）。
   不会自动改类型，也不会触碰 mypy/pytest 或其他步骤。
 
+.PARAMETER WithE2E
+  额外运行真实 uvicorn + 前端 WS 客户端的端到端联调（scripts/e2e-chat.ps1）。
+  默认不跑：会占用一个临时端口并拉起子进程，只适合本地或专门的 CI job。
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts/check-all.ps1
 
@@ -35,13 +39,17 @@
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts/check-all.ps1 -SkipFrontend -Fix
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts/check-all.ps1 -WithE2E
 #>
 [CmdletBinding()]
 param(
     [switch]$SkipFrontend,
     [switch]$SkipBackend,
     [switch]$SkipRust,
-    [switch]$Fix
+    [switch]$Fix,
+    [switch]$WithE2E
 )
 
 # Windows PowerShell 5.1 会把 native stderr 当错误；这里统一自行检查 exit code。
@@ -51,6 +59,9 @@ $PSNativeCommandUseErrorActionPreference = $false
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $root = Split-Path -Parent $PSScriptRoot
+# 构建缓存就近到仓库内 I: 盘（与 dev.ps1 / smoke-sidecar.ps1 一致，不写系统盘）。
+. (Join-Path $PSScriptRoot 'cache-env.ps1')
+Enable-WorkspaceCaches -Root $root
 $frontendDir = Join-Path $root 'apps\desktop'
 $backendDir = Join-Path $root 'services\core'
 $rustDir = Join-Path $frontendDir 'src-tauri'
@@ -189,19 +200,40 @@ function Invoke-RustGates {
     Invoke-Gate -Name 'Rust cargo test' -WorkDir $rustDir -Command @('cargo', 'test', '--all-targets')
 }
 
+function Invoke-E2EGates {
+    if (-not $WithE2E) {
+        Add-Result -Name 'E2E 端到端（默认跳过，-WithE2E 开启）' -Status 'SKIP'
+        return
+    }
+    if (-not (Test-ToolPreflight -Section 'E2E' -Tools @('uv', 'node', 'powershell'))) {
+        return
+    }
+
+    $e2eScript = Join-Path $PSScriptRoot 'e2e-chat.ps1'
+    if (-not (Test-Path -LiteralPath $e2eScript)) {
+        Add-Result -Name 'E2E preflight' -Status 'FAIL' -Detail "找不到 $e2eScript"
+        return
+    }
+    # 单独进程运行：E2E 自己管 uvicorn 生命周期，失败也要确保收尾。
+    Invoke-Gate -Name 'E2E 聊天链路（真实 uvicorn + 前端 WS 客户端）' -WorkDir $root `
+        -Command @('powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $e2eScript)
+}
+
 $total = [System.Diagnostics.Stopwatch]::StartNew()
 
 Write-Host '===== 聆心全量门禁 =====' -ForegroundColor Cyan
 Write-Host "仓库根：$root"
-Write-Host ('执行范围：前端 {0} / 后端 {1} / Rust {2} / Fix {3}' -f `
+Write-Host ('执行范围：前端 {0} / 后端 {1} / Rust {2} / E2E {3} / Fix {4}' -f `
         $(if ($SkipFrontend) { '跳过' } else { '运行' }),
     $(if ($SkipBackend) { '跳过' } else { '运行' }),
     $(if ($SkipRust) { '跳过' } else { '运行' }),
+    $(if ($WithE2E) { '运行' } else { '跳过' }),
     $(if ($Fix) { '开启' } else { '关闭' }))
 
 Invoke-FrontendGates
 Invoke-BackendGates
 Invoke-RustGates
+Invoke-E2EGates
 
 $total.Stop()
 

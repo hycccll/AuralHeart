@@ -112,9 +112,9 @@ traceId 生成/回带、client ping/pong、服务端心跳、静默 1001、重�
 
 ## 已知边界（T1-2 决策）
 
-- `protocol/schema.json` 不含 traceId 与心跳帧，这是 T1-1a 的既定边界；T1-3 前端
-  需按本 README 的传输层约定处理。前端骨架 `apps/desktop/src/api/client.ts` 仍指向
-  `/ws/session?sessionId=`，由 T1-3 对齐到 `/ws`（本任务不改 `apps/`）。
+- `protocol/schema.json` 不含 traceId 与心跳帧，这是 T1-1a 的既定边界；T1-3 已把
+  前端客户端对齐到单连接 `/ws`（`apps/desktop/src/api/client.ts` + `wsClient.ts`），
+  没有 `/ws/session?sessionId=` 之类遗留路径。
 - 握手无成功 ack、`chat.send` 无 turn ack 是 §8 缺口的既定处理（traceId 不能替代 ack）；
   若 T1-3/T1-4 需要 `session.opened` / `chat.accepted`，应走协议变更流程同步 schema。
 - `chat.done.messageId` 目前是桩生成；T2-2 接入 messages 表后替换为真实主键。

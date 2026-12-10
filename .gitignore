@@ -18,6 +18,9 @@ __pycache__/
 # sidecar 运行日志（T0-4）
 .sidecar-logs/
 
+# 端到端联调日志（T1-4）
+.e2e-logs/
+
 # 工作区本地构建缓存（T0-4 缓存就近化：cargo/uv/pip/npm）
 .cache/
 

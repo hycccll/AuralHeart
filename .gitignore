@@ -1,0 +1,16 @@
+# Node / 前端构建产物
+node_modules/
+dist/
+.vite/
+
+# Rust / Tauri 构建产物
+target/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# 私有素材：内容不入库，仅保留目录占位
+assets/private/*
+!assets/private/.gitkeep

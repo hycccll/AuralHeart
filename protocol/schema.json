@@ -1,1 +1,862 @@
-{}
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://auralheart.local/protocol/schema.json",
+  "title": "聆心通信协议 v1（P0）",
+  "description": "C→S / S→C WebSocket JSON 消息契约。消息清单唯一来源：docs/聆心-设计-v1.md §8。生成器：scripts/gen_schema.py",
+  "x-protocol-version": "1.0.0-p0",
+  "x-message-types": {
+    "clientToServer": [
+      "session.open",
+      "chat.send",
+      "chat.cancel",
+      "action.done",
+      "memory.list",
+      "memory.delete",
+      "memory.export",
+      "settings.get",
+      "settings.patch"
+    ],
+    "serverToClient": [
+      "chat.delta",
+      "chat.done",
+      "tool.status",
+      "emotion.update",
+      "memory.debug",
+      "world.snapshot",
+      "action.start",
+      "error"
+    ],
+    "all": [
+      "session.open",
+      "chat.send",
+      "chat.cancel",
+      "action.done",
+      "memory.list",
+      "memory.delete",
+      "memory.export",
+      "settings.get",
+      "settings.patch",
+      "chat.delta",
+      "chat.done",
+      "tool.status",
+      "emotion.update",
+      "memory.debug",
+      "world.snapshot",
+      "action.start",
+      "error"
+    ]
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/SessionOpen"
+    },
+    {
+      "$ref": "#/$defs/ChatSend"
+    },
+    {
+      "$ref": "#/$defs/ChatCancel"
+    },
+    {
+      "$ref": "#/$defs/ActionDone"
+    },
+    {
+      "$ref": "#/$defs/MemoryList"
+    },
+    {
+      "$ref": "#/$defs/MemoryDelete"
+    },
+    {
+      "$ref": "#/$defs/MemoryExport"
+    },
+    {
+      "$ref": "#/$defs/SettingsGet"
+    },
+    {
+      "$ref": "#/$defs/SettingsPatch"
+    },
+    {
+      "$ref": "#/$defs/ChatDelta"
+    },
+    {
+      "$ref": "#/$defs/ChatDone"
+    },
+    {
+      "$ref": "#/$defs/ToolStatus"
+    },
+    {
+      "$ref": "#/$defs/EmotionUpdate"
+    },
+    {
+      "$ref": "#/$defs/MemoryDebug"
+    },
+    {
+      "$ref": "#/$defs/WorldSnapshot"
+    },
+    {
+      "$ref": "#/$defs/ActionStart"
+    },
+    {
+      "$ref": "#/$defs/ErrorMessage"
+    }
+  ],
+  "discriminator": {
+    "mapping": {
+      "action.done": "#/$defs/ActionDone",
+      "action.start": "#/$defs/ActionStart",
+      "chat.cancel": "#/$defs/ChatCancel",
+      "chat.delta": "#/$defs/ChatDelta",
+      "chat.done": "#/$defs/ChatDone",
+      "chat.send": "#/$defs/ChatSend",
+      "emotion.update": "#/$defs/EmotionUpdate",
+      "error": "#/$defs/ErrorMessage",
+      "memory.debug": "#/$defs/MemoryDebug",
+      "memory.delete": "#/$defs/MemoryDelete",
+      "memory.export": "#/$defs/MemoryExport",
+      "memory.list": "#/$defs/MemoryList",
+      "session.open": "#/$defs/SessionOpen",
+      "settings.get": "#/$defs/SettingsGet",
+      "settings.patch": "#/$defs/SettingsPatch",
+      "tool.status": "#/$defs/ToolStatus",
+      "world.snapshot": "#/$defs/WorldSnapshot"
+    },
+    "propertyName": "type"
+  },
+  "$defs": {
+    "ActionDone": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "action.done",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ActionDonePayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ActionDone",
+      "type": "object"
+    },
+    "ActionDonePayload": {
+      "additionalProperties": false,
+      "description": "`action.done` 载荷。",
+      "properties": {
+        "actionId": {
+          "description": "前端已播放/结束的动作 ID",
+          "minLength": 1,
+          "title": "Actionid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "actionId"
+      ],
+      "title": "ActionDonePayload",
+      "type": "object"
+    },
+    "ActionStart": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "action.start",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ActionStartPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ActionStart",
+      "type": "object"
+    },
+    "ActionStartPayload": {
+      "additionalProperties": true,
+      "description": "`action.start` 载荷。\n\n§8 未列动作细节；仅以 §8 ``action.done {actionId}`` 反推配对键 ``actionId``。\n动作种类/参数暂按允许额外字段透传，待 T6-3/T6-4 定稿。",
+      "properties": {
+        "actionId": {
+          "description": "动作 ID，前端播放后以 action.done 回执",
+          "minLength": 1,
+          "title": "Actionid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "actionId"
+      ],
+      "title": "ActionStartPayload",
+      "type": "object"
+    },
+    "ChatCancel": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "chat.cancel",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ChatCancelPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ChatCancel",
+      "type": "object"
+    },
+    "ChatCancelPayload": {
+      "additionalProperties": false,
+      "description": "`chat.cancel` 载荷。",
+      "properties": {
+        "turnId": {
+          "description": "要取消的回合 ID",
+          "minLength": 1,
+          "title": "Turnid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turnId"
+      ],
+      "title": "ChatCancelPayload",
+      "type": "object"
+    },
+    "ChatDelta": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "chat.delta",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ChatDeltaPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ChatDelta",
+      "type": "object"
+    },
+    "ChatDeltaPayload": {
+      "additionalProperties": false,
+      "description": "`chat.delta` 载荷。",
+      "properties": {
+        "turnId": {
+          "description": "回合 ID",
+          "minLength": 1,
+          "title": "Turnid",
+          "type": "string"
+        },
+        "text": {
+          "description": "本轮增量文本",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turnId",
+        "text"
+      ],
+      "title": "ChatDeltaPayload",
+      "type": "object"
+    },
+    "ChatDone": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "chat.done",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ChatDonePayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ChatDone",
+      "type": "object"
+    },
+    "ChatDonePayload": {
+      "additionalProperties": false,
+      "description": "`chat.done` 载荷。",
+      "properties": {
+        "turnId": {
+          "description": "回合 ID",
+          "minLength": 1,
+          "title": "Turnid",
+          "type": "string"
+        },
+        "messageId": {
+          "description": "本轮助手消息 ID（messages 表主键）",
+          "minLength": 1,
+          "title": "Messageid",
+          "type": "string"
+        },
+        "toolCalls": {
+          "description": "本轮工具调用摘要；元素结构 §8 未定义，P0 可为空数组",
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Toolcalls",
+          "type": "array"
+        }
+      },
+      "required": [
+        "turnId",
+        "messageId",
+        "toolCalls"
+      ],
+      "title": "ChatDonePayload",
+      "type": "object"
+    },
+    "ChatSend": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "chat.send",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ChatSendPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ChatSend",
+      "type": "object"
+    },
+    "ChatSendPayload": {
+      "additionalProperties": false,
+      "description": "`chat.send` 载荷。",
+      "properties": {
+        "text": {
+          "description": "用户输入文本",
+          "title": "Text",
+          "type": "string"
+        },
+        "attachments": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "§8 只给出 attachments?，元素结构未定义；P0 文字对话不使用，保留透传",
+          "title": "Attachments"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "ChatSendPayload",
+      "type": "object"
+    },
+    "EmotionState": {
+      "additionalProperties": false,
+      "description": "当前情绪状态；字段取自设计 v1 §9 的 emotion_state 列（协议用 camelCase）。",
+      "properties": {
+        "valence": {
+          "title": "Valence",
+          "type": "number"
+        },
+        "arousal": {
+          "title": "Arousal",
+          "type": "number"
+        },
+        "energy": {
+          "title": "Energy",
+          "type": "number"
+        },
+        "closeness": {
+          "title": "Closeness",
+          "type": "number"
+        },
+        "moodLabel": {
+          "title": "Moodlabel",
+          "type": "string"
+        }
+      },
+      "required": [
+        "valence",
+        "arousal",
+        "energy",
+        "closeness",
+        "moodLabel"
+      ],
+      "title": "EmotionState",
+      "type": "object"
+    },
+    "EmotionUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "emotion.update",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/EmotionUpdatePayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "EmotionUpdate",
+      "type": "object"
+    },
+    "EmotionUpdatePayload": {
+      "additionalProperties": false,
+      "description": "`emotion.update` 载荷。",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/EmotionState"
+        },
+        "feeling": {
+          "$ref": "#/$defs/Feeling"
+        }
+      },
+      "required": [
+        "state",
+        "feeling"
+      ],
+      "title": "EmotionUpdatePayload",
+      "type": "object"
+    },
+    "ErrorCode": {
+      "description": "`error.code` 枚举。\n\n至少覆盖：协议错误、未知消息、模型不可用、工具超时、取消、内部错误。",
+      "enum": [
+        "protocol_error",
+        "unknown_message",
+        "model_unavailable",
+        "tool_timeout",
+        "cancelled",
+        "internal_error",
+        "not_found",
+        "invalid_settings",
+        "storage_error"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+    },
+    "ErrorMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "error",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ErrorPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ErrorMessage",
+      "type": "object"
+    },
+    "ErrorPayload": {
+      "additionalProperties": false,
+      "description": "`error` 载荷。",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "description": "可读错误信息",
+          "title": "Message",
+          "type": "string"
+        },
+        "retryable": {
+          "description": "调用方是否可安全重试",
+          "title": "Retryable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable"
+      ],
+      "title": "ErrorPayload",
+      "type": "object"
+    },
+    "Feeling": {
+      "additionalProperties": false,
+      "description": "模型自评的四分量 + emotion（设计 v1 §6.1/§7.1）。",
+      "properties": {
+        "emotion": {
+          "description": "情绪标签",
+          "minLength": 1,
+          "title": "Emotion",
+          "type": "string"
+        },
+        "trust": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Trust",
+          "type": "number"
+        },
+        "attachment": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Attachment",
+          "type": "number"
+        },
+        "security": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Security",
+          "type": "number"
+        },
+        "connection": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Connection",
+          "type": "number"
+        }
+      },
+      "required": [
+        "emotion",
+        "trust",
+        "attachment",
+        "security",
+        "connection"
+      ],
+      "title": "Feeling",
+      "type": "object"
+    },
+    "MemoryDebug": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "memory.debug",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/MemoryDebugPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "MemoryDebug",
+      "type": "object"
+    },
+    "MemoryDebugPayload": {
+      "additionalProperties": false,
+      "description": "`memory.debug` 载荷。",
+      "properties": {
+        "injectedIds": {
+          "description": "本轮实际注入上下文的记忆 ID",
+          "items": {
+            "type": "string"
+          },
+          "title": "Injectedids",
+          "type": "array"
+        },
+        "suppressedIds": {
+          "description": "本轮被压制、未注入的记忆 ID",
+          "items": {
+            "type": "string"
+          },
+          "title": "Suppressedids",
+          "type": "array"
+        },
+        "budget": {
+          "additionalProperties": true,
+          "description": "预算/裁剪信息；§8 未定义内部键，结构由 T7-3a 调试接口定稿",
+          "title": "Budget",
+          "type": "object"
+        }
+      },
+      "required": [
+        "injectedIds",
+        "suppressedIds",
+        "budget"
+      ],
+      "title": "MemoryDebugPayload",
+      "type": "object"
+    },
+    "MemoryDelete": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "memory.delete",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/MemoryDeletePayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "MemoryDelete",
+      "type": "object"
+    },
+    "MemoryDeletePayload": {
+      "additionalProperties": true,
+      "description": "`memory.delete` 载荷（§8 仅写「管理页」，键未定义，P0 透传）。",
+      "properties": {},
+      "title": "MemoryDeletePayload",
+      "type": "object"
+    },
+    "MemoryExport": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "memory.export",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/MemoryExportPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "MemoryExport",
+      "type": "object"
+    },
+    "MemoryExportPayload": {
+      "additionalProperties": true,
+      "description": "`memory.export` 载荷（§8 仅写「管理页」，键未定义，P0 透传）。",
+      "properties": {},
+      "title": "MemoryExportPayload",
+      "type": "object"
+    },
+    "MemoryList": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "memory.list",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/MemoryListPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "MemoryList",
+      "type": "object"
+    },
+    "MemoryListPayload": {
+      "additionalProperties": true,
+      "description": "`memory.list` 载荷（§8 仅写「管理页」，键未定义，P0 透传）。",
+      "properties": {},
+      "title": "MemoryListPayload",
+      "type": "object"
+    },
+    "SessionOpen": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "session.open",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SessionOpenPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "SessionOpen",
+      "type": "object"
+    },
+    "SessionOpenPayload": {
+      "additionalProperties": false,
+      "description": "`session.open` 载荷。",
+      "properties": {
+        "characterId": {
+          "description": "角色 ID；P0 单角色",
+          "minLength": 1,
+          "title": "Characterid",
+          "type": "string"
+        },
+        "contextWindowTokens": {
+          "description": "上下文窗口 token 预算（如 8192/32768/131072）",
+          "exclusiveMinimum": 0,
+          "title": "Contextwindowtokens",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "characterId",
+        "contextWindowTokens"
+      ],
+      "title": "SessionOpenPayload",
+      "type": "object"
+    },
+    "SettingsGet": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "settings.get",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SettingsGetPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "SettingsGet",
+      "type": "object"
+    },
+    "SettingsGetPayload": {
+      "additionalProperties": false,
+      "description": "`settings.get` 载荷：§8 未列出参数，P0 为空对象。",
+      "properties": {},
+      "title": "SettingsGetPayload",
+      "type": "object"
+    },
+    "SettingsPatch": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "settings.patch",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SettingsPatchPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "SettingsPatch",
+      "type": "object"
+    },
+    "SettingsPatchPayload": {
+      "additionalProperties": true,
+      "description": "`settings.patch` 载荷（§8 仅写「配置」，键未定义，P0 透传）。",
+      "properties": {},
+      "title": "SettingsPatchPayload",
+      "type": "object"
+    },
+    "ToolStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "tool.status",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ToolStatusPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ToolStatus",
+      "type": "object"
+    },
+    "ToolStatusPayload": {
+      "additionalProperties": false,
+      "description": "`tool.status` 载荷。",
+      "properties": {
+        "turnId": {
+          "description": "回合 ID",
+          "minLength": 1,
+          "title": "Turnid",
+          "type": "string"
+        },
+        "tool": {
+          "description": "工具名，如 memory.search",
+          "minLength": 1,
+          "title": "Tool",
+          "type": "string"
+        },
+        "state": {
+          "description": "工具状态；§8 未定义取值集合，示例 running/succeeded/failed，待 T2-2 定稿",
+          "minLength": 1,
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turnId",
+        "tool",
+        "state"
+      ],
+      "title": "ToolStatusPayload",
+      "type": "object"
+    },
+    "WorldSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "world.snapshot",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/WorldSnapshotPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "WorldSnapshot",
+      "type": "object"
+    },
+    "WorldSnapshotPayload": {
+      "additionalProperties": true,
+      "description": "`world.snapshot` 载荷（§8 仅写「表现层用」，键未定义，P0 透传）。",
+      "properties": {},
+      "title": "WorldSnapshotPayload",
+      "type": "object"
+    }
+  }
+}

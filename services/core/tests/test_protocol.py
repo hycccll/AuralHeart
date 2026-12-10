@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 import pytest
@@ -22,6 +22,8 @@ from protocol import (
     SERVER_MESSAGE_TYPES,
     Direction,
     ErrorCode,
+    ErrorMessage,
+    Message,
     ProtocolError,
     dump_message,
     message_to_dict,
@@ -212,9 +214,11 @@ def test_message_direction_metadata() -> None:
 def test_every_message_roundtrips(msg_type: str) -> None:
     sample = SAMPLES[msg_type]
     is_client = msg_type in CLIENT_MESSAGE_TYPES
-    parser = parse_client_message if is_client else parse_server_message
+    parser: Callable[[str | bytes | Mapping[str, Any]], Message] = (
+        parse_client_message if is_client else parse_server_message
+    )
 
-    message: Any = parser(sample)
+    message = parser(sample)
     assert message.type == msg_type
     expected_direction = Direction.CLIENT_TO_SERVER if is_client else Direction.SERVER_TO_CLIENT
     assert message.direction is expected_direction
@@ -335,7 +339,7 @@ def test_error_code_enum_covers_required_scenarios() -> None:
 
 @pytest.mark.parametrize("code", sorted(REQUIRED_ERROR_CODES))
 def test_error_message_accepts_each_required_code(code: str) -> None:
-    message: Any = parse_server_message(
+    message = parse_server_message(
         {
             "type": "error",
             "payload": {
@@ -345,6 +349,7 @@ def test_error_message_accepts_each_required_code(code: str) -> None:
             },
         }
     )
+    assert isinstance(message, ErrorMessage)
     assert message.payload.code is ErrorCode(code)
     assert isinstance(message.payload.retryable, bool)
 

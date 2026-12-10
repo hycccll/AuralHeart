@@ -37,7 +37,7 @@ DEFAULT_OUTPUT = REPO_ROOT / "protocol" / "schema.json"
 PROTOCOL_VERSION = "1.0.0-p0"
 SCHEMA_ID = "https://auralheart.local/protocol/schema.json"
 
-_MESSAGE_ADAPTER: TypeAdapter[Any] = TypeAdapter(Message)
+_MESSAGE_ADAPTER: TypeAdapter[Message] = TypeAdapter(Message)
 
 
 def build_schema() -> dict[str, Any]:

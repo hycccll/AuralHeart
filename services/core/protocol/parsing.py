@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, TypeVar
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -23,6 +23,8 @@ from protocol.messages import (
     Message,
     ServerMessage,
 )
+
+_MessageT = TypeVar("_MessageT", bound=BaseModel)
 
 
 class ProtocolError(ValueError):
@@ -47,24 +49,24 @@ class ProtocolError(ValueError):
         }
 
 
-_CLIENT_ADAPTER: TypeAdapter[Any] = TypeAdapter(ClientMessage)
-_SERVER_ADAPTER: TypeAdapter[Any] = TypeAdapter(ServerMessage)
-_MESSAGE_ADAPTER: TypeAdapter[Any] = TypeAdapter(Message)
+_CLIENT_ADAPTER: TypeAdapter[ClientMessage] = TypeAdapter(ClientMessage)
+_SERVER_ADAPTER: TypeAdapter[ServerMessage] = TypeAdapter(ServerMessage)
+_MESSAGE_ADAPTER: TypeAdapter[Message] = TypeAdapter(Message)
 
 
-def parse_client_message(raw: str | bytes | Mapping[str, Any]) -> BaseModel:
+def parse_client_message(raw: str | bytes | Mapping[str, Any]) -> ClientMessage:
     """解析 C→S 消息；S→C 消息会被视为方向错误。"""
-    return _parse(raw, Direction.CLIENT_TO_SERVER)
+    return _parse(raw, Direction.CLIENT_TO_SERVER, _CLIENT_ADAPTER)
 
 
-def parse_server_message(raw: str | bytes | Mapping[str, Any]) -> BaseModel:
+def parse_server_message(raw: str | bytes | Mapping[str, Any]) -> ServerMessage:
     """解析 S→C 消息；C→S 消息会被视为方向错误。"""
-    return _parse(raw, Direction.SERVER_TO_CLIENT)
+    return _parse(raw, Direction.SERVER_TO_CLIENT, _SERVER_ADAPTER)
 
 
-def parse_message(raw: str | bytes | Mapping[str, Any]) -> BaseModel:
+def parse_message(raw: str | bytes | Mapping[str, Any]) -> Message:
     """按 ``type`` 自动识别方向并解析消息。"""
-    return _parse(raw, None)
+    return _parse(raw, None, _MESSAGE_ADAPTER)
 
 
 def dump_message(message: BaseModel) -> str:
@@ -80,7 +82,8 @@ def message_to_dict(message: BaseModel) -> dict[str, Any]:
 def _parse(
     raw: str | bytes | Mapping[str, Any],
     expected: Direction | None,
-) -> BaseModel:
+    adapter: TypeAdapter[_MessageT],
+) -> _MessageT:
     data = _load_object(raw)
     msg_type = data.get("type")
 
@@ -109,7 +112,6 @@ def _parse(
             code=ErrorCode.PROTOCOL_ERROR,
         )
 
-    adapter = _adapter_for(expected)
     try:
         return adapter.validate_python(data)
     except ValidationError as exc:
@@ -150,14 +152,6 @@ def _load_object(raw: str | bytes | Mapping[str, Any]) -> dict[str, Any]:
             code=ErrorCode.PROTOCOL_ERROR,
         )
     return data
-
-
-def _adapter_for(expected: Direction | None) -> TypeAdapter[Any]:
-    if expected is Direction.CLIENT_TO_SERVER:
-        return _CLIENT_ADAPTER
-    if expected is Direction.SERVER_TO_CLIENT:
-        return _SERVER_ADAPTER
-    return _MESSAGE_ADAPTER
 
 
 def _legal_types(expected: Direction | None) -> str:

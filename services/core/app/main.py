@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket
 
 from app import __version__
+from app.cors import add_cors
 from session.handlers import build_default_registry
 from session.registry import HandlerRegistry
 from session.ws import ServerConfig, WebSocketEndpoint
@@ -46,6 +47,10 @@ def create_app(
 ) -> FastAPI:
     """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表）。"""
     app = FastAPI(title="聆心 Core", version=__version__, lifespan=lifespan)
+
+    # T1-5：webview（vite/tauri origin）跨源访问 /healthz 等需要 CORS 头，
+    # 允许来源从配置/环境变量读，见 app/cors.py 与 docs/CORS与sidecar地址.md。
+    add_cors(app)
 
     ws_config = config if config is not None else ServerConfig()
     ws_registry = registry if registry is not None else build_default_registry()

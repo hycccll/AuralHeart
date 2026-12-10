@@ -28,7 +28,7 @@ src/components/  通用组件（StatusBadge）
 src/scene/       场景与物件锚点（sceneLayout：书桌/床/窗边）
 src/avatar/      立绘渲染接口（avatarRenderer：静态占位实现）
 src/store/       zustand store（appStore：角色名/文案/情绪/连接状态）
-src/api/         core 的 HTTP/WS 客户端骨架（client：/healthz、WS 地址；sidecar：状态/健康等待）
+src/api/         core 的 HTTP/WS 客户端骨架（client：/healthz、WS 地址；sidecar：状态/健康等待；protocolTypes：schema 生成物；protocol：类型安全入口）
 src/styles/      样式与 Tailwind 入口（index.css）
 src-tauri/       Tauri 2 Rust 壳（窗口 + sidecar 生命周期）
 ```
@@ -46,6 +46,10 @@ npm run tauri build  # 出安装包（T8-1 再完善）
 ```
 
 前置条件：Node 18+、Rust stable（`rustup default stable`）、MSVC Build Tools、WebView2 Runtime（Win11 自带）。
+
+## 协议类型（T1-1b）
+
+`src/api/protocolTypes.ts` 由 `protocol/schema.json` 生成（勿手改），重新生成、重跑时机与 CI 校验见 [docs/协议类型生成.md](../../docs/协议类型生成.md)。
 
 ## T0-4 sidecar 集成（窗口 + 后端）
 

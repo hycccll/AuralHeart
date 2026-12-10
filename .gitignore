@@ -10,6 +10,9 @@ target/
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
 # 私有素材：内容不入库，仅保留目录占位
 assets/private/*

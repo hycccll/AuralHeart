@@ -18,6 +18,9 @@ __pycache__/
 assets/private/*
 !assets/private/.gitkeep
 
+# 仓库内本地缓存（npm 缓存见 apps/desktop/.npmrc）
+.cache/
+
 # 环境变量与密钥（绝不入库）
 .env
 .env.*

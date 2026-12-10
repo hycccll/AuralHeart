@@ -18,9 +18,23 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# T0-4：用 Windows Job Object 保证异常退出时 sidecar 进程树不残留（仅 Windows）。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
 [profile.release]
 codegen-units = 1
 lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# T0-4：无 GUI 冒烟工具（复用 lib 的 sidecar 模块）。
+[[bin]]
+name = "sidecar-smoke"
+path = "src/bin/sidecar_smoke.rs"

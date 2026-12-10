@@ -14,14 +14,20 @@ FastAPI + WebSocket 的本地核心服务，对应《聆心-开发-v1.md》§3 �
 ```sh
 uv sync                 # 创建 .venv 并安装依赖（含 dev 组）
 uv run pytest -q        # 运行测试
-uv run uvicorn app.main:app --port 8010   # 启动服务
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8787   # 手动启动服务
 ```
+
+开发期通常不需要手动起后端：Tauri 桌面壳会在窗口启动时用
+`uv run uvicorn app.main:app --host 127.0.0.1 --port 8787` 拉起 sidecar，
+轮询 `/healthz`，关窗时终止整棵进程树（见 `apps/desktop/README.md` T0-4 一节）。
+端口固定在 `apps/desktop/src-tauri/sidecar.config.json`（默认 8787），
+可用 `LIAOXIN_CORE_PORT` 覆盖。
 
 ## 验证
 
 ```sh
 # 健康检查
-curl http://127.0.0.1:8010/healthz
+curl http://127.0.0.1:8787/healthz
 # → {"status":"ok","version":"<包版本>"}
 
 # WebSocket：连接后收到 {"type":"hello",...}；发送 {"type":"ping"} 收到 pong；其余文本原样 echo

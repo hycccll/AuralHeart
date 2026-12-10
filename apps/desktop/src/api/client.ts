@@ -20,11 +20,14 @@ export function sessionWsUrl(sessionId: string): string {
 }
 
 /** 探测 core 的 /healthz；超时或非 2xx 一律抛错，由调用方决定降级表现。 */
-export async function checkHealth(timeoutMs = 1500): Promise<CoreHealth> {
+export async function checkHealth(
+  timeoutMs = 1500,
+  baseUrl = coreBaseUrl(),
+): Promise<CoreHealth> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(`${coreBaseUrl()}/healthz`, {
+    const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/healthz`, {
       method: "GET",
       headers: { Accept: "application/json" },
       signal: controller.signal,

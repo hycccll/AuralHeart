@@ -4,7 +4,7 @@
   一次跑齐聆心仓库的前端、后端与 Rust 门禁，并输出 PASS/FAIL 汇总。
 
 .DESCRIPTION
-  前端（apps/desktop）：npm run lint、tsc --noEmit、npm test、vite build
+  前端（apps/desktop）：npm run lint、npm run format:check、tsc --noEmit、npm test、vite build
   后端（services/core）：uv run ruff check、ruff format --check、mypy、pytest
   Rust（apps/desktop/src-tauri）：cargo fmt --check、cargo clippy、cargo test
 
@@ -142,6 +142,7 @@ function Invoke-FrontendGates {
     }
 
     Invoke-Gate -Name '前端 ESLint' -WorkDir $frontendDir -Command @('npm', 'run', 'lint')
+    Invoke-Gate -Name '前端 Prettier 格式检查' -WorkDir $frontendDir -Command @('npm', 'run', 'format:check')
     Invoke-Gate -Name '前端 TypeScript（tsc --noEmit）' -WorkDir $frontendDir `
         -Command @('npx', '--no-install', 'tsc', '--noEmit')
     Invoke-Gate -Name '前端 单元测试（vitest）' -WorkDir $frontendDir -Command @('npm', 'test')

@@ -1,0 +1,43 @@
+[project]
+name = "lingxin-core"
+dynamic = ["version"]
+description = "聆心（AuralHeart）核心服务：FastAPI + WebSocket（Python sidecar）"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "pydantic>=2.7",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    # starlette TestClient 在 starlette 1.x 使用 httpx2（httpx 已弃用告警）
+    "httpx2>=2.18.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# 版本单一来源：app/__init__.py 的 __version__
+[tool.hatch.version]
+path = "app/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "app",
+    "agent",
+    "context",
+    "memory",
+    "emotion",
+    "intent",
+    "providers",
+    "protocol",
+    "config",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

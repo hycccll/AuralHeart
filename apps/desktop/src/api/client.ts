@@ -13,10 +13,15 @@ export function coreBaseUrl(): string {
   return (configured && configured.length > 0 ? configured : FALLBACK_BASE_URL).replace(/\/+$/, "");
 }
 
-/** 会话 WS 地址（协议见 T1-1b / T1-2）。 */
-export function sessionWsUrl(sessionId: string): string {
+/**
+ * 会话 WS 地址：单连接 `/ws`（设计 §8）。
+ *
+ * 服务端只有 `/ws`，没有 `/ws/session?sessionId=`；P0 单会话，会话由连接上的
+ * 首条 `session.open`（characterId / contextWindowTokens）建立。客户端见 `wsClient.ts`。
+ */
+export function sessionWsUrl(): string {
   const base = coreBaseUrl().replace(/^http/i, "ws");
-  return `${base}/ws/session?sessionId=${encodeURIComponent(sessionId)}`;
+  return `${base}/ws`;
 }
 
 /** 探测 core 的 /healthz；超时或非 2xx 一律抛错，由调用方决定降级表现。 */

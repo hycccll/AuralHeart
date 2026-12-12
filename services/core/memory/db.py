@@ -1,8 +1,9 @@
-"""T4-1 最小 SQLite 层（B3 先落 ``settings`` 一张表，T4-1 再补其余表）。
+"""最小 SQLite 层：``settings``（T7-2a）与 ``memories``（T4-2）两张表。
 
-为什么先只有 settings：Demo-1 的断点在「设置页填完 → 聊天能读到」，所以先把
-``settings`` 表、启动自动建表与「重启后数据仍在」做掉；``sessions`` /
-``messages`` / ``memory_meta`` 由后续 T4-1 追加（同一 ``Database`` 上扩展）。
+只建 P0 实际用到的表：``settings`` 供设置读写；``memories`` 存记忆原文 +
+最小元数据（sessionId/type/sourceTag/createdAt/importance），供 ``memory.store``
+读写。``sessions`` / ``messages`` / ``memory_meta`` 等表待真正用到时再加（T4-1
+剩余部分），不做提前建表。
 
 数据文件位置（只落 I 盘工作区）：
 
@@ -32,6 +33,18 @@ CREATE TABLE IF NOT EXISTS settings (
     key        TEXT PRIMARY KEY,
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+-- T4-2：记忆原文 append-only（只 INSERT，不提供 UPDATE/DELETE 接口）。
+-- 衰减 D/S/E/F 是读取时派生量（T4-3），不落字段；P0 只存实际用到的元数据。
+CREATE TABLE IF NOT EXISTS memories (
+    id         TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    type       TEXT NOT NULL,
+    source_tag TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    importance REAL NOT NULL
 );
 """
 

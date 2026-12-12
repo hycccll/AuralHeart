@@ -1,0 +1,189 @@
+"""T4-2 记忆存储最小版：原文 append-only + SQLite/关键词相似度兜底。
+
+为什么不是 Chroma（调度已定）：本机 venv 无 ``chromadb``、全局那套缺 ``numpy``，
+属大依赖；Demo-1 只需「写一条、召回一条」。本实现把存储面定成设计 §3 的
+``MemoryStore``（add / get / recent / search），以后接 Chroma 时只换实现、不动
+上层（follow-up 见 ``docs/follow-ups.md`` T4-2）。
+
+硬约束（§C-1 / §C-5）：
+
+- **原文只 INSERT**：本模块不提供 update/delete；重复 id 直接抛
+  :class:`MemoryExistsError`，绝不允许覆盖；
+- 每条记录带 ``session_id``；``recent`` / ``search`` 必须按 session 过滤，
+  默认不跨角色检索；
+- 衰减 D/S/E/F 是读取时派生量（T4-3），这里不存、不写回。
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import uuid
+from dataclasses import dataclass
+
+from memory.db import Database
+
+logger = logging.getLogger(__name__)
+
+#: 记忆类型（设计 §6.1，P0 四类；后续任务可扩）。
+MEMORY_TYPES: tuple[str, ...] = ("fact", "event", "emotion", "smalltalk")
+
+#: 来源标记（设计 §6.2；重建/推断结果必须与原文可区分）。
+SOURCE_TAGS: tuple[str, ...] = (
+    "remembered_fact",
+    "reconstructed_detail",
+    "inferred_detail",
+)
+
+
+class MemoryExistsError(ValueError):
+    """同一 id 重复写入（原文不可覆盖，调用方应生成新 id）。"""
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryRecord:
+    """一条记忆（原文 + 最小元数据）；frozen 保证原文不被就地改写。"""
+
+    id: str
+    session_id: str
+    content: str
+    type: str
+    source_tag: str
+    created_at: str
+    importance: float = 0.5
+
+    def __post_init__(self) -> None:
+        if not self.id.strip():
+            raise ValueError("记忆 id 不能为空")
+        if not self.session_id.strip():
+            raise ValueError("记忆 session_id 不能为空")
+        if not self.content.strip():
+            raise ValueError("记忆原文不能为空（原文全量保存）")
+        if self.type not in MEMORY_TYPES:
+            raise ValueError(f"记忆 type 必须是 {MEMORY_TYPES} 之一")
+        if self.source_tag not in SOURCE_TAGS:
+            raise ValueError(f"记忆 source_tag 必须是 {SOURCE_TAGS} 之一")
+        if not 0.0 <= self.importance <= 1.0:
+            raise ValueError("importance 必须在 0–1 之间")
+
+
+def new_memory_id() -> str:
+    """生成记忆 id（T4-2 最小实现；后续由存储层统一发号时替换）。"""
+    return f"mem-{uuid.uuid4().hex}"
+
+
+class MemoryStore:
+    """SQLite 版最小记忆存储（单 collection 语义：按 session_id 过滤）。"""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    # ------------------------------------------------------------------
+    # 写（只追加）
+    # ------------------------------------------------------------------
+
+    def add(self, record: MemoryRecord) -> str:
+        """追加一条记忆；重复 id 抛 :class:`MemoryExistsError`，不覆盖原文。"""
+        connection = self._database.connect()
+        try:
+            with connection:
+                connection.execute(
+                    "INSERT INTO memories"
+                    "(id, session_id, content, type, source_tag, created_at, importance) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        record.id,
+                        record.session_id,
+                        record.content,
+                        record.type,
+                        record.source_tag,
+                        record.created_at,
+                        record.importance,
+                    ),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise MemoryExistsError(
+                f"记忆 {record.id} 已存在；原文 append-only，不允许覆盖"
+            ) from exc
+        finally:
+            connection.close()
+        logger.info(
+            "记忆已写入 id=%s sessionId=%s type=%s chars=%d",
+            record.id,
+            record.session_id,
+            record.type,
+            len(record.content),
+        )
+        return record.id
+
+    # ------------------------------------------------------------------
+    # 读
+    # ------------------------------------------------------------------
+
+    def get(self, memory_id: str) -> MemoryRecord | None:
+        """按 id 取一条（不存在返回 ``None``）。"""
+        connection = self._database.connect()
+        try:
+            row = connection.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+        finally:
+            connection.close()
+        return _row_to_record(row) if row is not None else None
+
+    def recent(self, session_id: str, limit: int = 20) -> list[MemoryRecord]:
+        """同一 session 最近的记忆（新→旧），供上下文 L3 / 调试用。"""
+        connection = self._database.connect()
+        try:
+            rows = connection.execute(
+                "SELECT * FROM memories WHERE session_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (session_id, max(0, limit)),
+            ).fetchall()
+        finally:
+            connection.close()
+        return [_row_to_record(row) for row in rows]
+
+    def search(self, query: str, session_id: str, k: int = 5) -> list[MemoryRecord]:
+        """按关键词/字符重叠做简易相似度召回（同一 session 内，score > 0）。"""
+        normalized = query.strip().lower()
+        if not normalized or k <= 0:
+            return []
+        connection = self._database.connect()
+        try:
+            rows = connection.execute(
+                "SELECT * FROM memories WHERE session_id = ?", (session_id,)
+            ).fetchall()
+        finally:
+            connection.close()
+
+        scored: list[tuple[float, MemoryRecord]] = []
+        for row in rows:
+            record = _row_to_record(row)
+            score = _score(normalized, record.content)
+            if score > 0:
+                scored.append((score, record))
+        scored.sort(key=lambda item: (item[0], item[1].created_at), reverse=True)
+        return [record for _score_value, record in scored[:k]]
+
+
+def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
+    return MemoryRecord(
+        id=str(row["id"]),
+        session_id=str(row["session_id"]),
+        content=str(row["content"]),
+        type=str(row["type"]),
+        source_tag=str(row["source_tag"]),
+        created_at=str(row["created_at"]),
+        importance=float(row["importance"]),
+    )
+
+
+def _score(query: str, content: str) -> float:
+    """简易相似度：查询字符覆盖率 + 整句命中加权（够 Demo 召回一条）。"""
+    haystack = content.lower()
+    chars = {char for char in query if not char.isspace()}
+    if not chars:
+        return 0.0
+    hits = sum(1 for char in chars if char in haystack)
+    coverage = hits / len(chars)
+    whole = 1.0 if query in haystack else 0.0
+    return min(1.0, coverage * 0.6 + whole * 0.4)

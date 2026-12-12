@@ -29,6 +29,8 @@ from app import __version__
 from app.cors import add_cors
 from config.settings import SettingsError, SettingsService
 from memory.db import Database, default_db_path
+from memory.store import MemoryStore
+from memory.writeback import MemoryWriteback
 from session.chat import ChatRuntime
 from session.handlers import build_default_registry
 from session.registry import HandlerRegistry
@@ -55,8 +57,12 @@ def _configure_default_logging() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _configure_default_logging()
-    # 其余启停逻辑（配置加载、providers 初始化等）由后续任务接入。
     yield
+    # T4-7：退出前把写回队列里已入队的记忆写完，避免丢数据。
+    runtime = getattr(app.state, "chat_runtime", None)
+    writeback = getattr(runtime, "writeback", None)
+    if writeback is not None:
+        await writeback.aclose()
 
 
 def create_app(
@@ -85,7 +91,12 @@ def create_app(
     app.state.settings_service = settings
 
     # T2-6 聊天运行时：每回合读最新设置建 provider（保存设置后无需重启）。
-    runtime = chat_runtime if chat_runtime is not None else ChatRuntime(settings)
+    # T4-7 写回：默认运行时挂一个异步写回队列，chat.done 之后提交、不阻塞回复。
+    if chat_runtime is not None:
+        runtime = chat_runtime
+    else:
+        writeback = MemoryWriteback(MemoryStore(Database(default_db_path())))
+        runtime = ChatRuntime(settings, writeback=writeback)
     app.state.chat_runtime = runtime
 
     endpoint = WebSocketEndpoint(ws_registry, ws_config, runtime)

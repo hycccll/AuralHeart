@@ -62,7 +62,8 @@ def default_db_path() -> Path:
     return default_data_dir() / DEFAULT_DB_FILENAME
 
 
-def _utc_now() -> str:
+def utc_now_iso() -> str:
+    """当前 UTC 时间的 ISO 字符串（写库与记忆 created_at 共用）。"""
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
@@ -97,7 +98,7 @@ class Database:
         """批量写入/覆盖设置项（单事务）；value 由调用方转成字符串。"""
         if not values:
             return
-        now = _utc_now()
+        now = utc_now_iso()
         connection = self.connect()
         try:
             with connection:

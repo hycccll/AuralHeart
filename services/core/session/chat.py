@@ -9,13 +9,15 @@
 4. content 先经 :class:`emotion.feeling.FeelingsParser`，feeling 块默认剥离
    （硬约束 §C-4），非法/未闭合块丢弃不泄漏；
 5. 收尾一律发 ``chat.done``（空回复也发，带 messageId 与上游 finishReason）；
+   ``chat.done`` 之后把本轮用户原文丢给 ``MemoryWriteback`` 异步写回（T4-7），
+   回复延迟不受写库影响；
 6. 错误映射成可读 ``error``：设置缺失 → ``invalid_settings``；连接失败 / 401 /
    404 / 超时 → ``model_unavailable``（文案来自 ``providers.model`` 的常量）；
 7. 取消：``chat.cancel`` 取消本 turn 的 asyncio 任务，CancelledError 会穿透到
    httpx 的流式读取，关闭上游连接（不是仅仅停止发帧）。
 
-不做（后续任务）：工具调用循环（T2-2/T2-3）、上下文 L1–L5 装配（T3-3）、feeling →
-PersonModel 投影（T5-2）、把对话写入 messages 表（T4-1/T4-2）。
+不做（后续任务）：工具调用循环（T2-2/T2-3）、上下文 L1–L5 装配（T3-3，B7）、
+feeling → PersonModel 投影（T5-2）、把对话写入 messages 表（T4-1）。
 """
 
 from __future__ import annotations
@@ -26,6 +28,9 @@ from typing import TYPE_CHECKING, Protocol
 
 from config.settings import SettingsError, SettingsService
 from emotion.feeling import FeelingsParser
+from memory.db import utc_now_iso
+from memory.store import MemoryRecord, new_memory_id
+from memory.writeback import MemoryWriteback
 from protocol import (
     ChatDelta,
     ChatDeltaPayload,
@@ -68,9 +73,12 @@ class ChatRuntime:
         settings: SettingsService,
         *,
         provider_factory: ProviderFactory | None = None,
+        writeback: MemoryWriteback | None = None,
     ) -> None:
         self.settings = settings
         self._provider_factory = provider_factory
+        #: T4-7 异步写回队列；None 表示本轮不落记忆（测试/纯聊天场景）。
+        self.writeback = writeback
 
     def create_provider(self) -> StreamingProvider:
         """按当前设置创建 provider（设置缺失抛 ``SettingsError``）。"""
@@ -135,6 +143,8 @@ async def stream_turn(
             reasoning_chars,
             finish_reason,
         )
+        # T4-7：回复已经下发，再把用户原文丢进写回队列；submit 只入队、不写库。
+        _submit_turn_memory(session, text, runtime)
     except SettingsError as exc:
         await _send_error(session, turn, ErrorCode.INVALID_SETTINGS, str(exc), retryable=False)
     except ModelError as exc:
@@ -146,6 +156,31 @@ async def stream_turn(
             await provider.aclose()
         # cancel 路径由 handle_chat_cancel 回 error(cancelled)，这里只清理回合。
         session.discard_turn(turn.turn_id)
+
+
+def _submit_turn_memory(session: ClientSession, user_text: str, runtime: ChatRuntime) -> None:
+    """把本轮用户原文作为记忆候选异步写回；失败不影响已完成的回复。"""
+    writeback = runtime.writeback
+    session_id = session.character_id
+    if writeback is None or not session_id or not user_text.strip():
+        return
+    try:
+        writeback.submit(
+            MemoryRecord(
+                id=new_memory_id(),
+                session_id=session_id,
+                content=user_text,
+                # type/source_tag 走 memory.store 的白名单校验（MEMORY_TYPES /
+                # SOURCE_TAGS）；这里只用合法常量，非法值会在构造时被拒绝。
+                type="smalltalk",
+                source_tag="remembered_fact",
+                created_at=utc_now_iso(),
+                importance=0.3,
+            )
+        )
+    except Exception:
+        # 只记异常栈，不记原文。
+        logger.exception("提交记忆写回失败（不影响回复）")
 
 
 async def _send_delta(session: ClientSession, turn: Turn, text: str) -> None:

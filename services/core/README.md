@@ -1,10 +1,10 @@
-# services/core — 聆心核心服务（Python sidecar）
+﻿# services/core — 聆心核心服务（Python sidecar）
 
 FastAPI + WebSocket 的本地核心服务，对应《聆心-开发-v1.md》§3 的 `services/core/`。
 
 - T0-3：`GET /healthz` 健康检查、最小 WS 脚手架。
 - T1-2：`WS /ws` 协议服务端（连接/握手/心跳/按 type 分发/错误码/traceId/断线重连）；
-  业务链路（模型、记忆、意图）尚未接入，`chat.send` 目前是**原样分片回显桩**。
+  业务链路已接入真实模型（T2-6）：`chat.send` 读 settings → `ModelProvider.stream()` → `chat.delta`（只推 content）→ `chat.done`；意图分类仍是最小规则（P0）。
 
 ## 环境要求
 
@@ -61,8 +61,8 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8787   # 手动启动服务
 
 按 `type` 查 `HandlerRegistry`；`session.open` / `chat.send` / `chat.cancel` 已注册。
 
-- `chat.send`：桩处理，把 `payload.text` **原样**切成 2–3 片流式回 `chat.delta`，
-  最后回 `chat.done`（`messageId` 为临时生成，`toolCalls: []`）；真实模型链路是 T2-2/T2-3。
+- `chat.send`：读 settings 的 `model_config()` → `ModelProvider.stream()`，把模型输出（已剥离 feeling/丢弃 reasoning）按片推 `chat.delta`，
+  最后回 `chat.done`（带 `finishReason`，`toolCalls` 由工具循环决定）；上游错误映射为可读 `error`。
 - `chat.cancel`：中断对应 turn 的流，回 `error(code=cancelled)`，**不再发 `chat.done`**；
   取消不存在的 turn → `not_found`。
 - 协议中已定义、但本任务未注册 handler 的类型（`action.done`、`memory.*`、`settings.*`）
@@ -107,7 +107,7 @@ uv run pytest -q tests/test_ws.py      # WS 用例（16 个）
 ```
 
 `tests/test_ws.py` 用 FastAPI TestClient 覆盖：握手成功/失败、未知 type、非法 payload、
-未握手、chat.send 流式回显、chat.cancel 中断、取消不存在 turn、内部异常脱敏、
+未握手、chat.send 流式输出（测试注入假 provider）、chat.cancel 中断、取消不存在 turn、内部异常脱敏、
 traceId 生成/回带、client ping/pong、服务端心跳、静默 1001、重连再握手。
 
 ## 已知边界（T1-2 决策）
@@ -117,7 +117,7 @@ traceId 生成/回带、client ping/pong、服务端心跳、静默 1001、重�
   没有 `/ws/session?sessionId=` 之类遗留路径。
 - 握手无成功 ack、`chat.send` 无 turn ack 是 §8 缺口的既定处理（traceId 不能替代 ack）；
   若 T1-3/T1-4 需要 `session.opened` / `chat.accepted`，应走协议变更流程同步 schema。
-- `chat.done.messageId` 目前是桩生成；T2-2 接入 messages 表后替换为真实主键。
+- `chat.done.messageId` 复用为 messages 表里 assistant 行的主键（B7 起落库）。
 
 ## 说明
 

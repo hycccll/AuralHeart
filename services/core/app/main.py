@@ -28,8 +28,10 @@ from fastapi.responses import JSONResponse
 from app import __version__
 from app.cors import add_cors
 from config.settings import SettingsError, SettingsService
+from context.assembler import ContextAssembler
 from memory.db import Database, default_db_path
 from memory.retrieval import MemoryRetriever
+from memory.sessions import ConversationStore
 from memory.store import MemoryStore
 from memory.writeback import MemoryWriteback
 from session.chat import ChatRuntime
@@ -96,12 +98,15 @@ def create_app(
     if chat_runtime is not None:
         runtime = chat_runtime
     else:
-        store = MemoryStore(Database(default_db_path()))
-        writeback = MemoryWriteback(store)
+        database = Database(default_db_path())
+        store = MemoryStore(database)
+        conversations = ConversationStore(database)
         runtime = ChatRuntime(
             settings,
-            writeback=writeback,
+            writeback=MemoryWriteback(store),
             retriever=MemoryRetriever(store),
+            conversations=conversations,
+            assembler=ContextAssembler(conversations),
         )
     app.state.chat_runtime = runtime
 

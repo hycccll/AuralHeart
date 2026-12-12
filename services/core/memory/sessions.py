@@ -1,0 +1,98 @@
+"""T3-3 最小会话存储：``sessions`` / ``messages`` 两张表。
+
+只服务 L4「最近 N 轮对话」：会话 id、角色、原文、时间；不存 reasoning/feeling/
+token 等 P1 字段。读写同步（毫秒级），由调用方决定是否放到线程池。
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+
+from memory.db import Database, utc_now_iso
+
+#: 只存对话双方；系统提示/记忆不进 messages 表（每次装配现拼）。
+ROLES: tuple[str, ...] = ("user", "assistant")
+
+
+@dataclass(frozen=True, slots=True)
+class MessageRow:
+    """messages 表的一行（按时间正序读出时使用）。"""
+
+    id: str
+    session_id: str
+    role: str
+    content: str
+    created_at: str
+
+
+class ConversationStore:
+    """最小会话/消息读写。"""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    def ensure_session(self, session_id: str) -> None:
+        """登记会话（幂等）；P0 单会话，session_id 即角色 id。"""
+        if not session_id.strip():
+            raise ValueError("session_id 不能为空")
+        connection = self._database.connect()
+        try:
+            with connection:
+                connection.execute(
+                    "INSERT OR IGNORE INTO sessions(id, created_at) VALUES(?, ?)",
+                    (session_id, utc_now_iso()),
+                )
+        finally:
+            connection.close()
+
+    def add_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        *,
+        message_id: str | None = None,
+    ) -> str:
+        """追加一条消息并返回 id；角色只允许 user/assistant，原文不能为空。"""
+        if role not in ROLES:
+            raise ValueError(f"role 必须是 {ROLES} 之一")
+        if not content.strip():
+            raise ValueError("消息原文不能为空")
+        self.ensure_session(session_id)
+        message_id = message_id or f"msg-{uuid.uuid4().hex}"
+        connection = self._database.connect()
+        try:
+            with connection:
+                connection.execute(
+                    "INSERT INTO messages(id, session_id, role, content, created_at) "
+                    "VALUES(?, ?, ?, ?, ?)",
+                    (message_id, session_id, role, content, utc_now_iso()),
+                )
+        finally:
+            connection.close()
+        return message_id
+
+    def recent_messages(self, session_id: str, limit: int = 10) -> list[MessageRow]:
+        """最近 ``limit`` 条消息，按时间正序返回（旧→新，便于直接拼进 prompt）。"""
+        if limit <= 0:
+            return []
+        connection = self._database.connect()
+        try:
+            rows = connection.execute(
+                "SELECT * FROM messages WHERE session_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (session_id, limit),
+            ).fetchall()
+        finally:
+            connection.close()
+        return [
+            MessageRow(
+                id=str(row["id"]),
+                session_id=str(row["session_id"]),
+                role=str(row["role"]),
+                content=str(row["content"]),
+                created_at=str(row["created_at"]),
+            )
+            for row in reversed(rows)
+        ]

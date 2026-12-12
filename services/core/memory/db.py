@@ -1,9 +1,10 @@
-"""最小 SQLite 层：``settings``（T7-2a）与 ``memories``（T4-2）两张表。
+"""最小 SQLite 层：``settings``（T7-2a）、``memories``（T4-2）、
+``sessions`` / ``messages``（T3-3 的 L4 历史用）。
 
-只建 P0 实际用到的表：``settings`` 供设置读写；``memories`` 存记忆原文 +
-最小元数据（sessionId/type/sourceTag/createdAt/importance），供 ``memory.store``
-读写。``sessions`` / ``messages`` / ``memory_meta`` 等表待真正用到时再加（T4-1
-剩余部分），不做提前建表。
+只建 P0 实际用到的表与字段：``settings`` 供设置读写；``memories`` 存记忆原文 +
+最小元数据（sessionId/type/sourceTag/createdAt/importance）；``sessions`` /
+``messages`` 只存 L4 需要的会话 id、角色、原文与时间。P1 的 emotion/relationship/
+memory_meta/world 等表一律不提前建。
 
 数据文件位置（只落 I 盘工作区）：
 
@@ -45,6 +46,20 @@ CREATE TABLE IF NOT EXISTS memories (
     source_tag TEXT NOT NULL,
     created_at TEXT NOT NULL,
     importance REAL NOT NULL
+);
+
+-- T3-3：最少会话/消息表，只服务 L4「最近 N 轮对话」，不建 P1 字段。
+CREATE TABLE IF NOT EXISTS sessions (
+    id         TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id         TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    role       TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    created_at TEXT NOT NULL
 );
 """
 

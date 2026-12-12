@@ -8,16 +8,18 @@
    T7-3a 调试面板再存原文）；
 4. content 先经 :class:`emotion.feeling.FeelingsParser`，feeling 块默认剥离
    （硬约束 §C-4），非法/未闭合块丢弃不泄漏；
-5. 收尾一律发 ``chat.done``（空回复也发，带 messageId 与上游 finishReason）；
-   ``chat.done`` 之后把本轮用户原文丢给 ``MemoryWriteback`` 异步写回（T4-7），
-   回复延迟不受写库影响；
-6. 错误映射成可读 ``error``：设置缺失 → ``invalid_settings``；连接失败 / 401 /
+5. 发 prompt 前用 :class:`context.assembler.ContextAssembler` 做最小四层装配
+   （L1 人设 + L3 检索记忆 + L4 最近 N 轮 + L5 当轮，超预算直接截断，B7）；
+6. 收尾一律发 ``chat.done``（空回复也发，带 messageId 与上游 finishReason）；
+   之后把 user/assistant 写入 ``messages`` 表（下一轮 L4 用），并把用户原文丢给
+   ``MemoryWriteback`` 异步写回（T4-7），回复延迟不受写库影响；
+7. 错误映射成可读 ``error``：设置缺失 → ``invalid_settings``；连接失败 / 401 /
    404 / 超时 → ``model_unavailable``（文案来自 ``providers.model`` 的常量）；
-7. 取消：``chat.cancel`` 取消本 turn 的 asyncio 任务，CancelledError 会穿透到
+8. 取消：``chat.cancel`` 取消本 turn 的 asyncio 任务，CancelledError 会穿透到
    httpx 的流式读取，关闭上游连接（不是仅仅停止发帧）。
 
-不做（后续任务）：工具调用循环（T2-2/T2-3）、上下文 L1–L5 装配（T3-3，B7）、
-feeling → PersonModel 投影（T5-2）、把对话写入 messages 表（T4-1）。
+不做（后续任务）：工具调用循环（T2-2/T2-3）、五层预算/token 估算与注入四道闸
+（T3-4/T3-5）、feeling → PersonModel 投影（T5-2）、记忆检索的打分/rerank（T4-4 完整版）。
 """
 
 from __future__ import annotations
@@ -27,9 +29,11 @@ from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Protocol
 
 from config.settings import SettingsError, SettingsService
+from context.assembler import ContextAssembler
 from emotion.feeling import FeelingsParser
 from memory.db import utc_now_iso
-from memory.retrieval import DEFAULT_INTENT, MemoryRetriever
+from memory.retrieval import DEFAULT_INTENT, Candidate, MemoryRetriever
+from memory.sessions import ConversationStore
 from memory.store import MemoryRecord, new_memory_id
 from memory.writeback import MemoryWriteback
 from protocol import (
@@ -76,6 +80,8 @@ class ChatRuntime:
         provider_factory: ProviderFactory | None = None,
         writeback: MemoryWriteback | None = None,
         retriever: MemoryRetriever | None = None,
+        conversations: ConversationStore | None = None,
+        assembler: ContextAssembler | None = None,
     ) -> None:
         self.settings = settings
         self._provider_factory = provider_factory
@@ -83,6 +89,9 @@ class ChatRuntime:
         self.writeback = writeback
         #: T4-4 检索桩；None 表示不做 L3 检索注入（测试/纯聊天场景）。
         self.retriever = retriever
+        #: T3-3 会话历史（L4）与上下文装配；None 时退回最小 messages 列表。
+        self.conversations = conversations
+        self.assembler = assembler
 
     def create_provider(self) -> StreamingProvider:
         """按当前设置创建 provider（设置缺失抛 ``SettingsError``）。"""
@@ -104,9 +113,9 @@ async def stream_turn(
     finish_reason: str | None = None
     visible_chars = 0
     reasoning_chars = 0
+    visible_parts: list[str] = []
     try:
         provider = runtime.create_provider()
-        # T3-3 之前先用最小消息列表（L1/L4/L3 由上下文装配器接入）。
         messages = _build_messages(session, text, runtime)
         async for chunk in provider.stream(messages):
             if chunk.finish_reason:
@@ -119,21 +128,24 @@ async def stream_turn(
             visible = parser.push(chunk.text)
             if visible:
                 visible_chars += len(visible)
+                visible_parts.append(visible)
                 await _send_delta(session, turn, visible)
         tail = parser.flush()
         if tail:
             visible_chars += len(tail)
+            visible_parts.append(tail)
             await _send_delta(session, turn, tail)
         feeling = parser.finish()
         if feeling is not None:
             # TODO(T5-2): feeling → PersonModel / emotion.update。
             logger.debug("本轮 feeling emotion=%s", feeling.emotion)
+        reply_message_id = new_message_id()
         await session.send(
             ChatDone(
                 type="chat.done",
                 payload=ChatDonePayload(
                     turnId=turn.turn_id,
-                    messageId=new_message_id(),
+                    messageId=reply_message_id,
                     toolCalls=[],
                     finishReason=finish_reason,
                 ),
@@ -147,7 +159,9 @@ async def stream_turn(
             reasoning_chars,
             finish_reason,
         )
-        # T4-7：回复已经下发，再把用户原文丢进写回队列；submit 只入队、不写库。
+        # 回复已经下发之后才落库，避免拖慢首字节/整轮延迟。
+        # T3-3：user/assistant 写入 messages 表（下一轮 L4 用）；T4-7：用户原文异步写回记忆。
+        _record_turn(session, text, "".join(visible_parts), reply_message_id, runtime)
         _submit_turn_memory(session, text, runtime)
     except SettingsError as exc:
         await _send_error(session, turn, ErrorCode.INVALID_SETTINGS, str(exc), retryable=False)
@@ -165,28 +179,59 @@ async def stream_turn(
 def _build_messages(
     session: ClientSession, user_text: str, runtime: ChatRuntime
 ) -> list[dict[str, object]]:
-    """最小消息列表：本轮输入 +（可选）检索到的一条记忆作为 system 前缀。
+    """装配本轮 prompt（L1 人设 + L3 记忆 + L4 最近对话 + L5 当轮）。
 
-    T3-3 的五层装配会替换这里；P0 先注入 ≤1 条，注入去重/压制/上限由 T3-4 补。
-    检索失败不影响回复（设计 §11）。
+    有 ``ContextAssembler`` 时走它（超预算直接截断）；没有时退回最小列表
+    「本轮输入 + 最多一条记忆」，保证测试/纯聊天场景可用。
     """
-    messages: list[dict[str, object]] = [{"role": "user", "content": user_text}]
-    retriever = runtime.retriever
     session_id = session.character_id
-    if retriever is None or not session_id:
-        return messages
-    try:
-        candidates = retriever.retrieve(user_text, session_id, intent=DEFAULT_INTENT, k=1)
-    except Exception:
-        logger.exception("记忆检索失败，跳过 L3 注入（不影响回复）")
-        return messages
+    candidates = _retrieve_candidates(session_id, user_text, runtime)
+    if runtime.assembler is not None and session_id:
+        return runtime.assembler.build(session_id, user_text, candidates).messages
+    messages: list[dict[str, object]] = [{"role": "user", "content": user_text}]
     if candidates:
         messages.insert(
             0,
             {"role": "system", "content": f"（可参考的记忆）{candidates[0].content}"},
         )
-        logger.info("注入记忆 1 条（最小 L3）")
     return messages
+
+
+def _retrieve_candidates(
+    session_id: str | None, user_text: str, runtime: ChatRuntime
+) -> list[Candidate]:
+    """检索失败只记日志并返回空列表，不影响回复（设计 §11）。"""
+    retriever = runtime.retriever
+    if retriever is None or not session_id:
+        return []
+    try:
+        return retriever.retrieve(user_text, session_id, intent=DEFAULT_INTENT, k=1)
+    except Exception:
+        logger.exception("记忆检索失败，跳过 L3 注入（不影响回复）")
+        return []
+
+
+def _record_turn(
+    session: ClientSession,
+    user_text: str,
+    reply_text: str,
+    reply_message_id: str,
+    runtime: ChatRuntime,
+) -> None:
+    """把本轮 user/assistant 写入 messages 表（L4 历史）；失败不影响回复。"""
+    conversations = runtime.conversations
+    session_id = session.character_id
+    if conversations is None or not session_id:
+        return
+    try:
+        if user_text.strip():
+            conversations.add_message(session_id, "user", user_text)
+        if reply_text.strip():
+            conversations.add_message(
+                session_id, "assistant", reply_text, message_id=reply_message_id
+            )
+    except Exception:
+        logger.exception("对话写入 messages 表失败（不影响回复）")
 
 
 def _submit_turn_memory(session: ClientSession, user_text: str, runtime: ChatRuntime) -> None:

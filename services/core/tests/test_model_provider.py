@@ -41,7 +41,7 @@ from providers.model import (
     redact_secret,
 )
 
-TEST_KEY = "sk-test-not-a-real-key"
+TEST_KEY = "dummy-key"  # 纯假值：仅用于断言脱敏，不是任何真实密钥
 
 
 def _sse(events: Sequence[dict[str, Any] | str]) -> list[str]:
@@ -166,7 +166,7 @@ def test_stream_omits_authorization_header_without_api_key() -> None:
     """空 key 是主验收路径：本地 http 地址 + 无 Authorization 头也能流式回复。"""
     captured = _Captured()
     provider = ModelProvider(
-        _config(base_url="http://127.0.0.1:47831/v1", api_key=""),
+        _config(base_url="http://127.0.0.1:8080/v1", api_key=""),
         transport=_transport(_fake_upstream(captured, _sse([_delta(content="好")]))),
     )
 
@@ -384,21 +384,21 @@ def test_redact_secret_keeps_empty_secret() -> None:
 
 def test_base_url_join_handles_v1_and_full_suffix() -> None:
     assert (
-        _config(base_url="http://127.0.0.1:47831/v1").completions_url()
-        == "http://127.0.0.1:47831/v1/chat/completions"
+        _config(base_url="http://127.0.0.1:8080/v1").completions_url()
+        == "http://127.0.0.1:8080/v1/chat/completions"
     )
     assert (
-        _config(base_url="http://127.0.0.1:47831").completions_url()
-        == "http://127.0.0.1:47831/chat/completions"
+        _config(base_url="http://127.0.0.1:8080").completions_url()
+        == "http://127.0.0.1:8080/chat/completions"
     )
-    full = "http://127.0.0.1:47831/v1/chat/completions"
+    full = "http://127.0.0.1:8080/v1/chat/completions"
     assert _config(base_url=full).completions_url() == full
 
 
 def test_config_from_mapping_reads_settings_and_allows_empty_key() -> None:
     config = ModelConfig.from_mapping(
         {
-            "base_url": "http://127.0.0.1:47831/v1",
+            "base_url": "http://127.0.0.1:8080/v1",
             "model": "local-model",
             "api_key": "",
             "tools_enabled": "on",
@@ -407,7 +407,7 @@ def test_config_from_mapping_reads_settings_and_allows_empty_key() -> None:
         }
     )
 
-    assert config.base_url == "http://127.0.0.1:47831/v1"
+    assert config.base_url == "http://127.0.0.1:8080/v1"
     assert config.model == "local-model"
     assert config.api_key == ""
     assert config.tools_enabled is True

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import type { WsPhase } from "../api/wsClient";
+import { chatEmptyText, settingsChatState, type ChatSettingsState } from "../chat/chatEmptyState";
 import {
   cancelCurrentTurn,
   connectChat,
@@ -8,6 +9,7 @@ import {
   sendChatMessage,
 } from "../chat/chatRuntime";
 import { StatusBadge, type BadgeTone } from "../components/StatusBadge";
+import { settingsRepository } from "../settings/settings";
 import { describeToolActivity, useChatStore, type ChatMessage } from "../store/chatStore";
 
 const PHASE_TEXT: Record<WsPhase, string> = {
@@ -89,6 +91,8 @@ export default function ChatView() {
   const clearError = useChatStore((state) => state.clearError);
 
   const [draft, setDraft] = useState("");
+  /** 空态文案依据：GET /settings 是否已填 base_url/model（每次进入聊天页重新读）。 */
+  const [settingsState, setSettingsState] = useState<ChatSettingsState>("unknown");
   const listRef = useRef<HTMLDivElement | null>(null);
 
   // 新消息/流式增量时贴底滚动。
@@ -98,6 +102,26 @@ export default function ChatView() {
       list.scrollTop = list.scrollHeight;
     }
   }, [messages, streaming]);
+
+  useEffect(() => {
+    let cancelled = false;
+    settingsRepository
+      .load()
+      .then((snapshot) => {
+        if (!cancelled) {
+          setSettingsState(settingsChatState(snapshot));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          // 读取失败按 unknown 处理，避免误报「先填设置」。
+          setSettingsState("unknown");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   function handleSend(): void {
     const text = draft.trim();
@@ -155,9 +179,14 @@ export default function ChatView() {
         {messages.length === 0 ? (
           <div className="mx-auto max-w-md space-y-2 py-10 text-center text-sm text-slate-500">
             <p>她还没完全醒来，但已经在听你说话了。</p>
-            <p className="text-[11px] text-slate-600">
-              当前接通的是后端 T1-2 的回显桩；接上真实模型后会返回真实回复。
+            <p className={settingsState === "missing" ? "text-amber-300/80" : "text-slate-500"}>
+              {chatEmptyText(settingsState)}
             </p>
+            {settingsState === "missing" ? (
+              <p className="text-[11px] text-slate-600">
+                打开顶栏「设置」，填写 base_url 与模型名并保存即可。
+              </p>
+            ) : null}
           </div>
         ) : (
           messages.map((message) => <MessageBubble key={message.id} message={message} />)

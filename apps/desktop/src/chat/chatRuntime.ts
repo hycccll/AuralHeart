@@ -76,7 +76,11 @@ function handleDone(event: WsDoneEvent): void {
   if (tail.length > 0) {
     store.applyDelta(event.turnId, tail);
   }
-  store.finishTurn(event.turnId, { messageId: event.messageId, toolCalls: event.toolCalls });
+  store.finishTurn(event.turnId, {
+    messageId: event.messageId,
+    toolCalls: event.toolCalls,
+    finishReason: event.finishReason,
+  });
 }
 
 function handleInterrupt(_event: WsInterruptedEvent): void {

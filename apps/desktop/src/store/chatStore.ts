@@ -29,6 +29,8 @@ export interface ChatMessage {
   /** chat.done 给出的助手消息 ID */
   messageId: string | null;
   toolCalls: Record<string, unknown>[];
+  /** chat.done 的上游 finish_reason；length 表示被截断 */
+  finishReason: string | null;
   errorCode?: string | null;
   errorLabel?: string | null;
 }
@@ -98,7 +100,7 @@ export interface ChatState {
   noteToolStatus(turnId: string, tool: string, state: string): void;
   finishTurn(
     turnId: string,
-    info: { messageId: string; toolCalls: Record<string, unknown>[] },
+    info: { messageId: string; toolCalls: Record<string, unknown>[]; finishReason?: string | null },
   ): void;
   failCurrentTurn(error: WsErrorEvent): void;
   cancelCurrentTurn(): void;
@@ -142,6 +144,7 @@ function newMessage(
     turnId: null,
     messageId: null,
     toolCalls: [],
+    finishReason: null,
     errorCode: null,
     errorLabel: null,
   };
@@ -274,6 +277,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       turnId: messages[index].turnId ?? turnId,
       messageId: info.messageId,
       toolCalls: [...info.toolCalls],
+      finishReason: info.finishReason ?? null,
       errorCode: null,
       errorLabel: null,
     };
@@ -284,7 +288,10 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       awaitingFirstDelta: false,
       cancelRequested: false,
       error: null,
-      notice: null,
+      notice:
+        info.finishReason === "length"
+          ? "回复达到长度上限，已被截断（finish_reason=length）"
+          : null,
       lastTurnFailed: false,
       toolActivity: null,
     });

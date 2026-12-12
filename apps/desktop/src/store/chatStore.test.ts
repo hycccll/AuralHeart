@@ -119,6 +119,29 @@ describe("useChatStore", () => {
     expect(state.streaming).toBe(false);
   });
 
+  it("finishReason=length 时提示回复被截断", () => {
+    useChatStore.getState().beginTurn("写长一点");
+    useChatStore.getState().applyDelta("turn-len", "写到这里");
+    useChatStore
+      .getState()
+      .finishTurn("turn-len", { messageId: "msg-len", toolCalls: [], finishReason: "length" });
+
+    const state = useChatStore.getState();
+    expect(state.messages[1].finishReason).toBe("length");
+    expect(state.notice).toContain("已被截断");
+    expect(state.lastTurnFailed).toBe(false);
+  });
+
+  it("finishReason 缺省为 null，正常结束无截断提示", () => {
+    useChatStore.getState().beginTurn("正常");
+    useChatStore.getState().applyDelta("turn-ok", "好的");
+    useChatStore.getState().finishTurn("turn-ok", { messageId: "msg-ok", toolCalls: [] });
+
+    const state = useChatStore.getState();
+    expect(state.messages[1].finishReason).toBeNull();
+    expect(state.notice).toBeNull();
+  });
+
   it("取消后迟到的 done 不覆盖最终状态", () => {
     useChatStore.getState().beginTurn("取消后 done");
     useChatStore.getState().cancelCurrentTurn();

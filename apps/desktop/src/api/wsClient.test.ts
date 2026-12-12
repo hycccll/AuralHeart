@@ -178,7 +178,7 @@ describe("流式回调", () => {
     expect(client.getTurnText("turn-2")).toBe("啊");
   });
 
-  it("chat.done 收尾，带累积文本 / messageId / toolCalls", () => {
+  it("chat.done 收尾，带累积文本 / messageId / toolCalls / finishReason", () => {
     const dones: WsDoneEvent[] = [];
     const client = makeClient({ onDone: (event) => dones.push(event) });
     const socket = connectAndOpen(client);
@@ -192,6 +192,17 @@ describe("流式回调", () => {
         toolCalls: [{ name: "memory.search" }],
       },
     });
+    // 后端可能省略 finishReason（None 时省略），客户端归一为 null。
+    socket.receive({ type: "chat.delta", payload: { turnId: "turn-2", text: "长" } });
+    socket.receive({
+      type: "chat.done",
+      payload: {
+        turnId: "turn-2",
+        messageId: "msg-2",
+        toolCalls: [],
+        finishReason: "length",
+      },
+    });
 
     expect(dones).toEqual([
       {
@@ -199,9 +210,18 @@ describe("流式回调", () => {
         messageId: "msg-1",
         toolCalls: [{ name: "memory.search" }],
         text: "早",
+        finishReason: null,
+      },
+      {
+        turnId: "turn-2",
+        messageId: "msg-2",
+        toolCalls: [],
+        text: "长",
+        finishReason: "length",
       },
     ]);
     expect(client.getTurnText("turn-1")).toBeUndefined();
+    expect(client.getTurnText("turn-2")).toBeUndefined();
   });
 
   it("tool.status 与 emotion.update 按类型分派", () => {

@@ -143,6 +143,8 @@ export interface WsDoneEvent {
   toolCalls: Record<string, unknown>[];
   /** 本轮累积文本（取消后不会再有 done） */
   text: string;
+  /** 上游 finish_reason（stop/length/…）；后端未提供时为 null */
+  finishReason: string | null;
 }
 
 export interface WsToolStatusEvent {
@@ -606,6 +608,7 @@ export class ChatWsClient {
       messageId: payload.messageId,
       toolCalls: payload.toolCalls,
       text: turn?.text ?? "",
+      finishReason: payload.finishReason ?? null,
     });
   }
 

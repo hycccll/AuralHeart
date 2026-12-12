@@ -23,7 +23,7 @@ from typing import Any
 
 from pydantic import TypeAdapter
 
-from protocol.messages import (
+from protocol import (
     ALL_MESSAGE_TYPES,
     CLIENT_MESSAGE_TYPES,
     SERVER_MESSAGE_TYPES,

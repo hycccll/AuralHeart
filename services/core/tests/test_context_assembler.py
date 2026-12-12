@@ -129,11 +129,14 @@ def test_persona_is_truncated_as_last_resort(tmp_path: Path) -> None:
 
 
 def test_default_persona_states_memory_capability() -> None:
-    """Demo 文案：人设必须写明会记住重要信息，且不得自述记不住/编造记忆。"""
+    """Demo 文案：人设必须写明会记住重要信息，且不得自述记不住/断片/重新认识。"""
     assert "记住" in DEFAULT_PERSONA
     assert "重复自我介绍" in DEFAULT_PERSONA
     assert "编造" in DEFAULT_PERSONA
-    for negative in ("记不住", "忘记了", "不记得"):
+    # 本地记忆持久：必须对用户说明记忆存在，不能声称会断片或重新认识。
+    assert "记忆库" in DEFAULT_PERSONA
+    assert "跨重启" in DEFAULT_PERSONA
+    for negative in ("记不住", "忘记了", "不记得", "断片", "重新认识"):
         assert negative not in DEFAULT_PERSONA
 
 

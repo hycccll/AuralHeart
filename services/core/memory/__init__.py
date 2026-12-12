@@ -1,11 +1,5 @@
-"""memory 包：SQLite 层（T4-1）与记忆存储/检索/写回（后续任务）。"""
+"""memory 包：SQLite 层（``memory.db``）与记忆存储（``memory.store``）。
 
-from memory.db import DATA_DIR_ENV, DEFAULT_DB_FILENAME, Database, default_data_dir, default_db_path
-
-__all__ = [
-    "DATA_DIR_ENV",
-    "DEFAULT_DB_FILENAME",
-    "Database",
-    "default_data_dir",
-    "default_db_path",
-]
+子模块直接导入（``from memory.store import MemoryStore``）；包级不做 re-export，
+避免维护一份没有调用方的重复导出面。
+"""

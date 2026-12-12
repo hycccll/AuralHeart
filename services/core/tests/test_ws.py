@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,6 +18,10 @@ from pydantic import BaseModel
 from starlette.websockets import WebSocketDisconnect
 
 from app.main import create_app
+from config.settings import SettingsService
+from memory.db import Database
+from providers.model import ModelChunk
+from session.chat import ChatRuntime
 from session.registry import MessageContext
 from session.ws import ServerConfig
 
@@ -23,6 +29,46 @@ SESSION_OPEN: dict[str, Any] = {
     "type": "session.open",
     "payload": {"characterId": "char-001", "contextWindowTokens": 32768},
 }
+
+
+class _EchoProvider:
+    """T2-6 测试替身：把用户输入原样分片回显，可控延迟以便测 cancel。"""
+
+    def __init__(self, *, chunk_delay: float = 0.0, max_chunks: int = 3) -> None:
+        self.chunk_delay = chunk_delay
+        self.max_chunks = max_chunks
+
+    async def stream(
+        self,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]] | None = None,
+        params: dict[str, object] | None = None,
+    ) -> Any:
+        text = str(messages[-1].get("content", ""))
+        for part in _split_text(text, self.max_chunks):
+            if self.chunk_delay:
+                await asyncio.sleep(self.chunk_delay)
+            yield ModelChunk(text=part)
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _split_text(text: str, max_chunks: int) -> list[str]:
+    if not text:
+        return []
+    size = max(1, -(-len(text) // max_chunks))
+    return [text[start : start + size] for start in range(0, len(text), size)]
+
+
+def _echo_runtime(tmp_path: Path, *, chunk_delay: float = 0.0) -> ChatRuntime:
+    """构造真实 ChatRuntime，但 provider 用回显替身（不碰网络）。"""
+    service = SettingsService(Database(tmp_path / "settings.db"))
+    service.patch({"base_url": "http://127.0.0.1:8080/v1", "model": "test-model"})
+    return ChatRuntime(
+        service,
+        provider_factory=lambda _config: _EchoProvider(chunk_delay=chunk_delay),
+    )
 
 
 def _open(ws: Any, trace_id: str = "trace-open") -> None:
@@ -65,8 +111,11 @@ def _drain_chat(
 # ---------------------------------------------------------------------------
 
 
-def test_session_open_then_chat_send_streams_echo() -> None:
-    app = create_app(config=ServerConfig(chunk_delay_s=0.0))
+def test_session_open_then_chat_send_streams_echo(tmp_path: Path) -> None:
+    app = create_app(
+        config=ServerConfig(chunk_delay_s=0.0),
+        chat_runtime=_echo_runtime(tmp_path),
+    )
     text = "今天有点累，陪我说说话。"
     with TestClient(app) as client, client.websocket_connect("/ws") as ws:
         _open(ws)
@@ -110,8 +159,11 @@ def test_session_open_rejects_out_of_range_context_window() -> None:
     assert "contextWindowTokens" in payload["message"]
 
 
-def test_repeated_session_open_same_character_is_idempotent() -> None:
-    app = create_app(config=ServerConfig(chunk_delay_s=0.0))
+def test_repeated_session_open_same_character_is_idempotent(tmp_path: Path) -> None:
+    app = create_app(
+        config=ServerConfig(chunk_delay_s=0.0),
+        chat_runtime=_echo_runtime(tmp_path),
+    )
     with TestClient(app) as client, client.websocket_connect("/ws") as ws:
         _open(ws, trace_id="trace-open-1")
         _open(ws, trace_id="trace-open-2")
@@ -154,8 +206,11 @@ def test_business_message_before_handshake_is_rejected() -> None:
     assert "session.open" in payload["message"]
 
 
-def test_message_without_trace_id_gets_generated_trace_id() -> None:
-    app = create_app(config=ServerConfig(chunk_delay_s=0.0))
+def test_message_without_trace_id_gets_generated_trace_id(tmp_path: Path) -> None:
+    app = create_app(
+        config=ServerConfig(chunk_delay_s=0.0),
+        chat_runtime=_echo_runtime(tmp_path),
+    )
     with TestClient(app) as client, client.websocket_connect("/ws") as ws:
         _open(ws)
         ws.send_json({"type": "chat.send", "payload": {"text": "自动 trace"}})
@@ -199,8 +254,11 @@ def test_internal_exception_is_masked() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_chat_cancel_interrupts_stream() -> None:
-    app = create_app(config=ServerConfig(chunk_delay_s=0.2))
+def test_chat_cancel_interrupts_stream(tmp_path: Path) -> None:
+    app = create_app(
+        config=ServerConfig(chunk_delay_s=0.0),
+        chat_runtime=_echo_runtime(tmp_path, chunk_delay=0.2),
+    )
     with TestClient(app) as client, client.websocket_connect("/ws") as ws:
         _open(ws)
         _start_chat(ws, "取消这一轮流式回显", trace_id="trace-cancel-turn")
@@ -297,8 +355,11 @@ def test_silence_timeout_closes_with_1001() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_reconnect_after_disconnect_can_open_again() -> None:
-    app = create_app(config=ServerConfig(chunk_delay_s=0.0))
+def test_reconnect_after_disconnect_can_open_again(tmp_path: Path) -> None:
+    app = create_app(
+        config=ServerConfig(chunk_delay_s=0.0),
+        chat_runtime=_echo_runtime(tmp_path),
+    )
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as ws:
             _open(ws, trace_id="trace-first")

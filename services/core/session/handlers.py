@@ -1,11 +1,14 @@
-"""内置 WS 处理器（T1-2 范围）：
+"""内置 WS 处理器：
 
 - ``session.open``：校验 characterId / contextWindowTokens，记录连接会话；
-- ``chat.send``：**桩处理**，把文本原样切成 2–3 片流式回显，最后发 ``chat.done``；
-- ``chat.cancel``：中断对应回合的流，回 ``error(cancelled)``，不再发 ``chat.done``。
+- ``chat.send``：T2-6 起接真实模型（``session.chat.stream_turn``）：读设置 →
+  ``ModelProvider.stream()`` → 逐片 ``chat.delta``（只推 content）→ ``chat.done``；
+- ``chat.cancel``：取消对应回合的 asyncio 任务，CancelledError 穿透到上游 httpx
+  流式读取，真正中断请求（不是只停发帧）；回 ``error(cancelled)``，不再发
+  ``chat.done``。
 
-真实模型链路是 T2-2/T2-3；记忆/设置类消息由后续任务注册 handler，本任务
-不注册它们（未注册的已实现协议类型会收到 ``unknown_message`` 与“尚未实现”说明）。
+记忆/设置类消息由后续任务注册 handler，本任务不注册它们（未注册的已实现协议
+类型会收到 ``unknown_message`` 与“尚未实现”说明）。
 """
 
 from __future__ import annotations
@@ -13,27 +16,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import math
-from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
 from protocol import (
     ChatCancel,
-    ChatDelta,
-    ChatDeltaPayload,
-    ChatDone,
-    ChatDonePayload,
     ChatSend,
     ErrorCode,
     SessionOpen,
 )
+from session.chat import stream_turn
 from session.errors import SessionError
-from session.protocol_io import new_message_id
 from session.registry import HandlerRegistry, MessageContext
-
-if TYPE_CHECKING:
-    from session.ws import ClientSession, Turn
 
 logger = logging.getLogger(__name__)
 
@@ -41,9 +35,6 @@ logger = logging.getLogger(__name__)
 MIN_CONTEXT_WINDOW_TOKENS = 1024
 MAX_CONTEXT_WINDOW_TOKENS = 2_000_000
 MAX_CHARACTER_ID_LENGTH = 128
-
-#: chat.send 桩回显固定切成最多 3 片（"2–3 片"要求）。
-STUB_DELTA_CHUNKS = 3
 
 
 def build_default_registry() -> HandlerRegistry:
@@ -112,15 +103,21 @@ async def handle_session_open(ctx: MessageContext, message: BaseModel) -> None:
 
 
 async def handle_chat_send(ctx: MessageContext, message: BaseModel) -> None:
-    """``chat.send`` 桩：创建 turn 并在后台任务里流式回显，主循环继续收消息。"""
+    """``chat.send``：创建 turn 并在后台任务里跑真实模型流式回复。"""
     if not isinstance(message, ChatSend):
         raise SessionError(ErrorCode.INTERNAL_ERROR, "消息分发类型不一致")
     _require_open(ctx)
 
     session = ctx.session
+    runtime = session.chat_runtime
+    if runtime is None:
+        raise SessionError(
+            ErrorCode.INVALID_SETTINGS,
+            "模型服务未初始化；请确认 sidecar 正常启动后重试",
+        )
     turn = session.new_turn(ctx.trace_id)
     turn.task = session.start_task(
-        _stream_echo(session, turn, message.payload.text),
+        stream_turn(session, turn, message.payload.text, runtime),
         trace_id=ctx.trace_id,
     )
     logger.info(
@@ -163,55 +160,6 @@ async def handle_chat_cancel(ctx: MessageContext, message: BaseModel) -> None:
         ctx.trace_id,
         turn_id,
     )
-
-
-def split_text(text: str) -> list[str]:
-    """把文本原样切成 2–3 片（``"".join(result) == text``）。
-
-    - 空文本切 2 个空片，保证“2–3 片”的流式形态稳定；
-    - 1 字符切 2 片（第二片为空）；2 字符切 2 片；其余最多 3 片。
-    """
-    length = len(text)
-    if length == 0:
-        return ["", ""]
-    if length == 1:
-        return [text, ""]
-    parts = min(STUB_DELTA_CHUNKS, length)
-    size = math.ceil(length / parts)
-    return [text[start : start + size] for start in range(0, length, size)]
-
-
-async def _stream_echo(session: ClientSession, turn: Turn, text: str) -> None:
-    """桩流：按片发 ``chat.delta``，结束后发 ``chat.done``；被 cancel 时静默退出。"""
-    try:
-        for chunk in split_text(text):
-            await asyncio.sleep(session.config.chunk_delay_s)
-            await session.send(
-                ChatDelta(
-                    type="chat.delta",
-                    payload=ChatDeltaPayload(turnId=turn.turn_id, text=chunk),
-                ),
-                trace_id=turn.trace_id,
-            )
-        await session.send(
-            ChatDone(
-                type="chat.done",
-                payload=ChatDonePayload(
-                    turnId=turn.turn_id,
-                    messageId=new_message_id(),
-                    toolCalls=[],
-                ),
-            ),
-            trace_id=turn.trace_id,
-        )
-        logger.info(
-            "chat.done connectionId=%s traceId=%s turnId=%s",
-            session.connection_id,
-            turn.trace_id,
-            turn.turn_id,
-        )
-    finally:
-        session.discard_turn(turn.turn_id)
 
 
 def _require_open(ctx: MessageContext) -> None:

@@ -161,6 +161,8 @@ def test_stream_concatenates_sse_deltas_without_leaking_key() -> None:
     assert request_body["max_tokens"] == DEFAULT_MAX_TOKENS
     assert "tools" not in request_body
     assert captured.headers[0]["authorization"] == f"Bearer {TEST_KEY}"
+    # 纯文本流的 finish_reason 也要下发（chat.done.finishReason 依赖它）。
+    assert [chunk.finish_reason for chunk in received if chunk.finish_reason] == ["stop"]
 
 
 def test_stream_omits_authorization_header_without_api_key() -> None:

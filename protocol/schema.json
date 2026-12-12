@@ -315,6 +315,19 @@
           },
           "title": "Toolcalls",
           "type": "array"
+        },
+        "finishReason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "模型结束原因（stop/length/tool_calls 等，原样透传上游 finish_reason）；§8 未定义，T2-6 追加的可选字段，未知时省略",
+          "title": "Finishreason"
         }
       },
       "required": [

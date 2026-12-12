@@ -140,6 +140,13 @@ class ChatDonePayload(ProtocolModel):
     toolCalls: list[dict[str, Any]] = Field(
         description="本轮工具调用摘要；元素结构 §8 未定义，P0 可为空数组"
     )
+    finishReason: str | None = Field(
+        default=None,
+        description=(
+            "模型结束原因（stop/length/tool_calls 等，原样透传上游 finish_reason）；"
+            "§8 未定义，T2-6 追加的可选字段，未知时省略"
+        ),
+    )
 
 
 class ToolStatusPayload(ProtocolModel):

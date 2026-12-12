@@ -22,11 +22,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from memory.db import Database
-from providers.model import (
-    MISSING_BASE_URL_MESSAGE,
-    MISSING_MODEL_MESSAGE,
-    ModelConfig,
-)
+from providers.errors import MISSING_BASE_URL_MESSAGE, MISSING_MODEL_MESSAGE
+from providers.provider import ModelConfig
 
 logger = logging.getLogger(__name__)
 

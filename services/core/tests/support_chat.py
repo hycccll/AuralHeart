@@ -22,7 +22,7 @@ from starlette.routing import Route
 from app.main import create_app
 from config.settings import SettingsService
 from memory.db import Database
-from providers.model import ModelConfig, ModelProvider
+from providers.provider import ModelConfig, ModelProvider
 from session.chat import ChatRuntime
 from session.ws import ServerConfig
 

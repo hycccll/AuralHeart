@@ -20,7 +20,7 @@ import pytest
 from memory.db import Database
 from memory.store import MemoryRecord, MemoryStore
 from memory.writeback import MemoryWriteback
-from providers.model import ModelConfig, ModelProvider
+from providers.provider import ModelConfig, ModelProvider
 from session.chat import ChatRuntime
 from tests import support_chat
 

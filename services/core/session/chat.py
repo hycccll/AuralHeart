@@ -14,7 +14,7 @@
    之后把 user/assistant 写入 ``messages`` 表（下一轮 L4 用），并把用户原文丢给
    ``MemoryWriteback`` 异步写回（T4-7），回复延迟不受写库影响；
 7. 错误映射成可读 ``error``：设置缺失 → ``invalid_settings``；连接失败 / 401 /
-   404 / 超时 → ``model_unavailable``（文案来自 ``providers.model`` 的常量）；
+   404 / 超时 → ``model_unavailable``（文案来自 ``providers.errors`` 的常量）；
 8. 取消：``chat.cancel`` 取消本 turn 的 asyncio 任务，CancelledError 会穿透到
    httpx 的流式读取，关闭上游连接（不是仅仅停止发帧）。
 
@@ -45,7 +45,9 @@ from protocol import (
     ErrorMessage,
     ErrorPayload,
 )
-from providers.model import ModelChunk, ModelConfig, ModelError, ModelProvider
+from providers.errors import ModelError
+from providers.provider import ModelConfig, ModelProvider
+from providers.sse import ModelChunk
 from session.protocol_io import new_message_id
 
 if TYPE_CHECKING:

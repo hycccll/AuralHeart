@@ -14,7 +14,8 @@ from typing import cast
 from memory.db import Database
 from memory.retrieval import DEFAULT_INTENT, MemoryRetriever
 from memory.store import MemoryRecord, MemoryStore
-from providers.model import ModelChunk, ModelConfig
+from providers.provider import ModelConfig
+from providers.sse import ModelChunk
 from session.chat import ChatRuntime
 from tests import support_chat
 

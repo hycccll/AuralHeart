@@ -11,12 +11,8 @@ import httpx2
 
 from config.settings import SettingsService
 from memory.db import Database
-from providers.model import (
-    CONNECT_FAILED_MESSAGE,
-    TIMEOUT_MESSAGE,
-    ModelConfig,
-    ModelProvider,
-)
+from providers.errors import CONNECT_FAILED_MESSAGE, TIMEOUT_MESSAGE
+from providers.provider import ModelConfig, ModelProvider
 from session.chat import ChatRuntime
 from tests.support_chat import (
     MODEL,

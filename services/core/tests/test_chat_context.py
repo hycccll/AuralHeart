@@ -13,7 +13,7 @@ from pathlib import Path
 from context.assembler import ContextAssembler
 from memory.db import Database
 from memory.sessions import ConversationStore
-from providers.model import ModelChunk
+from providers.sse import ModelChunk
 from session.chat import ChatRuntime
 from tests import support_chat
 

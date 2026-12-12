@@ -25,21 +25,17 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from providers.model import (
+from providers.errors import (
     CONNECT_FAILED_MESSAGE,
-    DEFAULT_MAX_TOKENS,
-    MAX_TOOL_ROUNDS,
     MISSING_BASE_URL_MESSAGE,
     MISSING_MODEL_MESSAGE,
     TIMEOUT_MESSAGE,
-    ModelChunk,
-    ModelConfig,
     ModelError,
-    ModelProvider,
-    ToolCall,
-    converse,
     redact_secret,
 )
+from providers.provider import DEFAULT_MAX_TOKENS, ModelConfig, ModelProvider
+from providers.sse import ModelChunk, ToolCall
+from providers.tools import MAX_TOOL_ROUNDS, converse
 
 TEST_KEY = "dummy-key"  # 纯假值：仅用于断言脱敏，不是任何真实密钥
 

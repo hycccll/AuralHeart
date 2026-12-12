@@ -20,7 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from app.main import create_app
 from config.settings import SettingsService
 from memory.db import Database
-from providers.model import ModelChunk
+from providers.sse import ModelChunk
 from session.chat import ChatRuntime
 from session.registry import MessageContext
 from session.ws import ServerConfig

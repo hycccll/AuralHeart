@@ -1,48 +1,53 @@
 /**
- * 模型设置（任务 F1：设置页最小版）。
+ * 模型设置（F1 + T7-2b）。
  *
- * P0 现状：后端 B3（`settings.get` / `settings.patch` 的处理器）尚未落地，
- * 因此本模块只做**本机 localStorage** 持久化，接口就绪后只替换
- * `createLocalSettingsRepository` 的实现：
+ * 存储已从 localStorage 切换到 core 的 **HTTP 辅助接口**：§8 只有 C→S 的
+ * `settings.get/patch`、没有 S→C 成功响应，所以 B3 按 `docs/协议消息说明.md`
+ * §6-2 的备选方案提供：
  *
- * - `load()` → 连接建立后发 `settings.get`（§8 没有成功响应消息，需要 B3
- *   补一条 result 消息或改用 HTTP 辅助接口）；
- * - `save()` → 发 `settings.patch`。
+ * - 读：`GET /settings` → `{base_url, model, tools_enabled, has_api_key}`
+ * - 写：`PATCH /settings` → `{base_url?, model?, api_key?, tools_enabled?}`，
+ *   返回更新后的同一份快照。
  *
- * 字段名沿用任务口径 `base_url` / `api_key` / `model` / `tool_calling`，对应
- * 设计 §10「模型（base_url/key/model/toolCalling）」。
+ * 安全约定（api_key 只写不读）：
+ * - `GET /settings` 永远不返回明文，只给 `has_api_key`；
+ * - 保存时只有用户**输入了新值**才发送 `api_key`；留空表示不修改原密钥。
  *
- * 安全：api_key 只写本机存储，不写日志、不进仓库，界面上以 password 输入框
- * 呈现；本文件任何错误信息都不包含密钥内容。
+ * 字段名与后端一致（`tools_enabled`）；旧口径 `tool_calling` 只在设置页文案里
+ * 以「工具调用开关」出现，不再作为存储字段。
  */
+import { coreBaseUrl } from "../api/client";
 
-/** 用户自带的 OpenAI 兼容模型服务配置。 */
+/** 可由用户编辑的模型设置。 */
 export interface ModelSettings {
   /** 形如 http(s)://host[:port][/path]；默认留空，不使用任何内置地址 */
   base_url: string;
-  /** API 密钥；本地推理服务可留空 */
-  api_key: string;
   /** 模型名；默认留空，占位提示只是输入示例 */
   model: string;
-  /** 是否允许模型调用工具（memory.search 等） */
-  tool_calling: boolean;
+  /** 是否允许模型调用工具（后端字段 tools_enabled） */
+  tools_enabled: boolean;
 }
 
-/** localStorage 键名；改结构时一并升版本。 */
-export const SETTINGS_STORAGE_KEY = "auralheart.settings.v1";
+/** `GET /settings` 返回的快照：不含 api_key 明文。 */
+export interface SettingsSnapshot extends ModelSettings {
+  /** 服务端是否已保存 api_key；true 时界面不显示明文，只显示「已保存」 */
+  has_api_key: boolean;
+}
+
+/** `PATCH /settings` 的部分更新载荷。 */
+export interface SettingsPatch {
+  base_url?: string;
+  model?: string;
+  /** 只在用户输入新密钥时发送；留空不修改 */
+  api_key?: string;
+  tools_enabled?: boolean;
+}
 
 export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   base_url: "",
-  api_key: "",
   model: "",
-  tool_calling: false,
+  tools_enabled: false,
 };
-
-/** 设置页只需要的最小存储面，便于单测注入假实现。 */
-export interface SettingsStorage {
-  getItem(key: string): string | null;
-  setItem(key: string, value: string): void;
-}
 
 export type SettingsField = keyof ModelSettings;
 
@@ -62,19 +67,16 @@ export function isValidBaseUrl(value: string): boolean {
   }
 }
 
-/**
- * 保存前校验：返回空对象表示通过。
- * `api_key` 允许留空——本地推理服务（Ollama / vLLM 等）通常不校验密钥。
- */
+/** 保存前校验：返回空对象表示通过。密钥不在这里校验（只写不读）。 */
 export function validateModelSettings(settings: ModelSettings): SettingsErrors {
   const errors: SettingsErrors = {};
   if (settings.base_url.trim().length === 0) {
-    errors.base_url = "请填写模型服务的 base_url";
+    errors.base_url = "请先在设置页填写模型服务的 base_url";
   } else if (!isValidBaseUrl(settings.base_url)) {
     errors.base_url = "base_url 必须形如 http(s)://host[:port][/path]";
   }
   if (settings.model.trim().length === 0) {
-    errors.model = "请填写模型名（使用服务端提供的模型 ID）";
+    errors.model = "请先在设置页填写模型名（使用服务端提供的模型 ID）";
   }
   return errors;
 }
@@ -87,94 +89,145 @@ function asString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
 }
 
-/** 把持久化内容规整成完整设置：缺字段用默认值，类型不符忽略。 */
-export function normalizeModelSettings(raw: unknown): ModelSettings {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return { ...DEFAULT_MODEL_SETTINGS };
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** 把 `GET/PATCH /settings` 的响应规整成快照；缺字段用空值，类型不符忽略。 */
+export function normalizeSnapshot(raw: unknown): SettingsSnapshot {
+  if (!isRecord(raw)) {
+    return { ...DEFAULT_MODEL_SETTINGS, has_api_key: false };
   }
-  const record = raw as Record<string, unknown>;
   return {
-    base_url: asString(record.base_url, DEFAULT_MODEL_SETTINGS.base_url),
-    api_key: asString(record.api_key, DEFAULT_MODEL_SETTINGS.api_key),
-    model: asString(record.model, DEFAULT_MODEL_SETTINGS.model),
-    tool_calling:
-      typeof record.tool_calling === "boolean"
-        ? record.tool_calling
-        : DEFAULT_MODEL_SETTINGS.tool_calling,
+    base_url: asString(raw.base_url, ""),
+    model: asString(raw.model, ""),
+    tools_enabled: typeof raw.tools_enabled === "boolean" ? raw.tools_enabled : false,
+    has_api_key: raw.has_api_key === true,
   };
 }
 
-export interface SettingsLoadResult {
-  settings: ModelSettings;
-  /** stored：本机已有配置；defaults：首次运行或读取失败 */
-  source: "stored" | "defaults";
-  /** 读取失败的可读原因（JSON 损坏、存储不可用）；不含任何密钥内容 */
-  error: string | null;
+/**
+ * 组装 PATCH 载荷：
+ * - base_url / model 去首尾空白；
+ * - `api_key` **只有输入非空才带上**，留空表示保留服务端原密钥。
+ */
+export function buildSettingsPatch(settings: ModelSettings, apiKeyInput: string): SettingsPatch {
+  const patch: SettingsPatch = {
+    base_url: settings.base_url.trim(),
+    model: settings.model.trim(),
+    tools_enabled: settings.tools_enabled,
+  };
+  const apiKey = apiKeyInput.trim();
+  if (apiKey.length > 0) {
+    patch.api_key = apiKey;
+  }
+  return patch;
 }
+
+/** 设置接口返回的可读错误（对应协议错误码 invalid_settings / storage_error）。 */
+export class SettingsRequestError extends Error {
+  readonly code: string;
+
+  constructor(message: string, code = "storage_error") {
+    super(message);
+    this.name = "SettingsRequestError";
+    this.code = code;
+  }
+}
+
+/** 注入用 fetch 类型（测试传假实现）。 */
+export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface SettingsRepository {
-  load(): SettingsLoadResult;
-  /** 保存失败抛错，由 UI 展示可读信息 */
-  save(settings: ModelSettings): void;
+  load(): Promise<SettingsSnapshot>;
+  save(patch: SettingsPatch): Promise<SettingsSnapshot>;
 }
 
-export function createLocalSettingsRepository(storage: SettingsStorage): SettingsRepository {
-  return {
-    load() {
-      let rawText: string | null;
-      try {
-        rawText = storage.getItem(SETTINGS_STORAGE_KEY);
-      } catch {
-        return {
-          settings: { ...DEFAULT_MODEL_SETTINGS },
-          source: "defaults",
-          error: "本机存储不可用，无法读取设置",
-        };
-      }
-      if (rawText === null || rawText.trim().length === 0) {
-        return { settings: { ...DEFAULT_MODEL_SETTINGS }, source: "defaults", error: null };
-      }
-      try {
-        const parsed: unknown = JSON.parse(rawText);
-        return { settings: normalizeModelSettings(parsed), source: "stored", error: null };
-      } catch {
-        return {
-          settings: { ...DEFAULT_MODEL_SETTINGS },
-          source: "defaults",
-          error: "已保存的设置不是合法 JSON，已回退到默认值",
-        };
-      }
-    },
-    save(settings) {
-      // 只持久化白名单字段，避免把界面临时状态带进存储。
-      const payload = JSON.stringify(normalizeModelSettings(settings));
-      try {
-        storage.setItem(SETTINGS_STORAGE_KEY, payload);
-      } catch {
-        throw new Error("保存失败：本机存储不可用（可能是隐私模式或空间不足）");
-      }
-    },
-  };
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
-/** 内存兜底：没有 window（测试 / 非浏览器环境）时使用。 */
-export function createMemoryStorage(): SettingsStorage {
-  const map = new Map<string, string>();
-  return {
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => {
-      map.set(key, value);
-    },
-  };
-}
-
-export function defaultSettingsStorage(): SettingsStorage {
-  if (typeof window !== "undefined" && window.localStorage) {
-    return window.localStorage;
+async function throwResponseError(response: Response, fallback: string): Promise<never> {
+  let code = "storage_error";
+  let message = `${fallback}（HTTP ${response.status}）`;
+  try {
+    const body: unknown = await response.json();
+    if (isRecord(body)) {
+      if (typeof body.code === "string" && body.code.length > 0) {
+        code = body.code;
+      }
+      if (typeof body.message === "string" && body.message.length > 0) {
+        message = body.message;
+      }
+    }
+  } catch {
+    // 响应不是 JSON：保留 HTTP 状态兜底文案。
   }
-  return createMemoryStorage();
+  throw new SettingsRequestError(message, code);
 }
 
-/** 应用默认使用的仓库；设置页 `SettingsView` 通过 props 注入便于替换。 */
-export const settingsRepository: SettingsRepository =
-  createLocalSettingsRepository(defaultSettingsStorage());
+const defaultFetch: FetchLike = (input, init) => fetch(input, init);
+
+/**
+ * 基于 core HTTP 接口的设置仓库。
+ * `baseUrl` 默认取 `coreBaseUrl()`（VITE_CORE_BASE_URL 可覆盖）。
+ */
+export function createHttpSettingsRepository(
+  baseUrl: string = coreBaseUrl(),
+  fetchImpl: FetchLike = defaultFetch,
+): SettingsRepository {
+  const root = baseUrl.replace(/\/+$/, "");
+  const url = `${root}/settings`;
+
+  return {
+    async load() {
+      let response: Response;
+      try {
+        response = await fetchImpl(url, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+        });
+      } catch (error) {
+        throw new SettingsRequestError(
+          `无法连接 core 服务（GET /settings）：${errorText(error)}`,
+          "storage_error",
+        );
+      }
+      if (!response.ok) {
+        await throwResponseError(response, "读取设置失败");
+      }
+      return normalizeSnapshot(await response.json());
+    },
+
+    async save(patch) {
+      let response: Response;
+      try {
+        response = await fetchImpl(url, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(patch),
+        });
+      } catch (error) {
+        throw new SettingsRequestError(
+          `无法连接 core 服务（PATCH /settings）：${errorText(error)}`,
+          "storage_error",
+        );
+      }
+      if (!response.ok) {
+        await throwResponseError(response, "保存设置失败");
+      }
+      return normalizeSnapshot(await response.json());
+    },
+  };
+}
+
+/** 把任意异常转成可读文案；SettingsRequestError 附带错误码。 */
+export function describeSettingsError(error: unknown): string {
+  if (error instanceof SettingsRequestError) {
+    return `${error.message}（${error.code}）`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** 应用默认仓库：HTTP `GET/PATCH /settings`。 */
+export const settingsRepository: SettingsRepository = createHttpSettingsRepository();

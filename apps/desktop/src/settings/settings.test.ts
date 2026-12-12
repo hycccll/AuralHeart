@@ -1,48 +1,66 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  createLocalSettingsRepository,
-  createMemoryStorage,
+  buildSettingsPatch,
+  createHttpSettingsRepository,
   DEFAULT_MODEL_SETTINGS,
-  hasSettingsErrors,
+  describeSettingsError,
   isValidBaseUrl,
-  normalizeModelSettings,
-  SETTINGS_STORAGE_KEY,
+  normalizeSnapshot,
+  SettingsRequestError,
   validateModelSettings,
+  type FetchLike,
   type ModelSettings,
-  type SettingsStorage,
 } from "./settings";
 
 const VALID: ModelSettings = {
-  base_url: "https://api.example.com/v1",
-  api_key: "dummy-key",
+  base_url: "https://example.com/v1",
   model: "demo-model",
-  tool_calling: true,
+  tools_enabled: true,
 };
 
-function repositoryWith(initial: string | null): {
-  repository: ReturnType<typeof createLocalSettingsRepository>;
-  storage: SettingsStorage;
-} {
-  const storage = createMemoryStorage();
-  if (initial !== null) {
-    storage.setItem(SETTINGS_STORAGE_KEY, initial);
-  }
-  return { repository: createLocalSettingsRepository(storage), storage };
+const SNAPSHOT = {
+  base_url: "https://example.com/v1",
+  model: "demo-model",
+  tools_enabled: true,
+  has_api_key: true,
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+interface RecordedCall {
+  url: string;
+  init?: RequestInit;
+}
+
+function fakeFetch(response: Response | Error): { calls: RecordedCall[]; fetchImpl: FetchLike } {
+  const calls: RecordedCall[] = [];
+  const fetchImpl: FetchLike = (url, init) => {
+    calls.push({ url, init });
+    if (response instanceof Error) {
+      return Promise.reject(response);
+    }
+    return Promise.resolve(response.clone());
+  };
+  return { calls, fetchImpl };
 }
 
 describe("默认值", () => {
   it("默认配置全部留空，不写死任何地址或模型名（占位只在 UI 文案里）", () => {
     expect(DEFAULT_MODEL_SETTINGS.base_url).toBe("");
     expect(DEFAULT_MODEL_SETTINGS.model).toBe("");
-    expect(DEFAULT_MODEL_SETTINGS.api_key).toBe("");
-    expect(DEFAULT_MODEL_SETTINGS.tool_calling).toBe(false);
+    expect(DEFAULT_MODEL_SETTINGS.tools_enabled).toBe(false);
   });
 });
 
 describe("isValidBaseUrl", () => {
   it("接受 http 与 https 的绝对地址", () => {
-    expect(isValidBaseUrl("http://127.0.0.1:11434/v1")).toBe(true);
+    expect(isValidBaseUrl("http://127.0.0.1:47831/v1")).toBe(true);
     expect(isValidBaseUrl("https://example.com/v1")).toBe(true);
     expect(isValidBaseUrl("  https://example.com  ")).toBe(true);
   });
@@ -57,16 +75,14 @@ describe("isValidBaseUrl", () => {
 });
 
 describe("validateModelSettings", () => {
-  it("完整合法配置不报错（api_key 可空）", () => {
+  it("完整合法配置不报错", () => {
     expect(validateModelSettings(VALID)).toEqual({});
-    expect(validateModelSettings({ ...VALID, api_key: "" })).toEqual({});
   });
 
   it("base_url 与 model 缺失/非法时给出字段级提示", () => {
     const errors = validateModelSettings({ ...DEFAULT_MODEL_SETTINGS });
-    expect(errors.base_url).toContain("请填写");
-    expect(errors.model).toContain("请填写");
-    expect(hasSettingsErrors(errors)).toBe(true);
+    expect(errors.base_url).toContain("请先在设置页填写");
+    expect(errors.model).toContain("请先在设置页填写");
 
     const badUrl = validateModelSettings({ ...VALID, base_url: "example.com" });
     expect(badUrl.base_url).toContain("http(s)://");
@@ -74,78 +90,134 @@ describe("validateModelSettings", () => {
   });
 });
 
-describe("normalizeModelSettings", () => {
-  it("保留白名单字段，忽略未知字段与非字符串值", () => {
-    const normalized = normalizeModelSettings({
-      base_url: "https://example.com/v1",
-      api_key: 123,
-      model: "m",
-      tool_calling: "yes",
-      evil: "x",
+describe("normalizeSnapshot", () => {
+  it("规整 GET/PATCH 响应，has_api_key 只认真布尔", () => {
+    expect(normalizeSnapshot(SNAPSHOT)).toEqual(SNAPSHOT);
+    expect(normalizeSnapshot({ ...SNAPSHOT, has_api_key: "yes" })).toEqual({
+      ...SNAPSHOT,
+      has_api_key: false,
     });
-    expect(normalized).toEqual({
-      base_url: "https://example.com/v1",
-      api_key: "",
-      model: "m",
-      tool_calling: false,
+    expect(normalizeSnapshot({ base_url: 1, model: null, tools_enabled: "true" })).toEqual({
+      base_url: "",
+      model: "",
+      tools_enabled: false,
+      has_api_key: false,
     });
-    expect("evil" in normalized).toBe(false);
-  });
-
-  it("非对象输入回退默认值", () => {
-    expect(normalizeModelSettings(null)).toEqual(DEFAULT_MODEL_SETTINGS);
-    expect(normalizeModelSettings([1, 2])).toEqual(DEFAULT_MODEL_SETTINGS);
+    expect(normalizeSnapshot(null)).toEqual({
+      ...DEFAULT_MODEL_SETTINGS,
+      has_api_key: false,
+    });
   });
 });
 
-describe("本地设置仓库", () => {
-  it("首次读取得到默认值且标记为 defaults", () => {
-    const { repository } = repositoryWith(null);
-    const loaded = repository.load();
-    expect(loaded.source).toBe("defaults");
-    expect(loaded.settings).toEqual(DEFAULT_MODEL_SETTINGS);
-    expect(loaded.error).toBeNull();
+describe("buildSettingsPatch", () => {
+  it("空密钥/纯空白不发送 api_key（表示不修改服务端原密钥）", () => {
+    const empty = buildSettingsPatch(VALID, "");
+    expect("api_key" in empty).toBe(false);
+    const blank = buildSettingsPatch(VALID, "   ");
+    expect("api_key" in blank).toBe(false);
   });
 
-  it("保存后刷新（重新 load）仍在，密钥不丢", () => {
-    const { repository, storage } = repositoryWith(null);
-    repository.save(VALID);
-
-    // 模拟刷新：从同一份存储重建仓库。
-    const reloaded = createLocalSettingsRepository(storage).load();
-    expect(reloaded.source).toBe("stored");
-    expect(reloaded.settings).toEqual(VALID);
-    expect(reloaded.settings.api_key).toBe(VALID.api_key);
+  it("输入新密钥时发送去空白的 api_key", () => {
+    const patch = buildSettingsPatch(VALID, "  dummy-key  ");
+    expect(patch.api_key).toBe("dummy-key");
   });
 
-  it("损坏的 JSON 回退默认值并给出可读原因", () => {
-    const { repository } = repositoryWith("{ not json");
-    const loaded = repository.load();
-    expect(loaded.source).toBe("defaults");
-    expect(loaded.settings).toEqual(DEFAULT_MODEL_SETTINGS);
-    expect(loaded.error).toContain("JSON");
+  it("url/model 去首尾空白，tools_enabled 原样透传", () => {
+    const patch = buildSettingsPatch(
+      { base_url: "  https://example.com/v1  ", model: " demo-model ", tools_enabled: true },
+      "",
+    );
+    expect(patch.base_url).toBe("https://example.com/v1");
+    expect(patch.model).toBe("demo-model");
+    expect(patch.tools_enabled).toBe(true);
+  });
+});
+
+describe("HTTP 设置仓库", () => {
+  it("load 走 GET /settings 并规整快照（不含 api_key 明文）", async () => {
+    const { calls, fetchImpl } = fakeFetch(jsonResponse(SNAPSHOT));
+    const repository = createHttpSettingsRepository("http://127.0.0.1:8787", fetchImpl);
+
+    const snapshot = await repository.load();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("http://127.0.0.1:8787/settings");
+    expect(calls[0].init?.method).toBe("GET");
+    expect(snapshot).toEqual(SNAPSHOT);
+    expect("api_key" in snapshot).toBe(false);
   });
 
-  it("存储写入失败时抛出可读错误", () => {
-    const failing: SettingsStorage = {
-      getItem: () => null,
-      setItem: () => {
-        throw new Error("quota");
-      },
-    };
-    const repository = createLocalSettingsRepository(failing);
-    expect(() => repository.save(VALID)).toThrow(/保存失败/);
+  it("save 走 PATCH /settings，body 只含传入字段", async () => {
+    const { calls, fetchImpl } = fakeFetch(jsonResponse({ ...SNAPSHOT, has_api_key: false }));
+    const repository = createHttpSettingsRepository("http://127.0.0.1:8787/", fetchImpl);
+
+    await repository.save(buildSettingsPatch(VALID, ""));
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("http://127.0.0.1:8787/settings");
+    expect(calls[0].init?.method).toBe("PATCH");
+    const body = JSON.parse(String(calls[0].init?.body)) as Record<string, unknown>;
+    expect(body).toEqual({
+      base_url: "https://example.com/v1",
+      model: "demo-model",
+      tools_enabled: true,
+    });
+    expect("api_key" in body).toBe(false);
   });
 
-  it("存储读取失败时返回默认值并在 error 里说明", () => {
-    const failing: SettingsStorage = {
-      getItem: () => {
-        throw new Error("denied");
-      },
-      setItem: () => undefined,
-    };
-    const loaded = createLocalSettingsRepository(failing).load();
-    expect(loaded.source).toBe("defaults");
-    expect(loaded.error).toContain("本机存储不可用");
+  it("输入新密钥时 PATCH body 带上 api_key", async () => {
+    const { calls, fetchImpl } = fakeFetch(jsonResponse(SNAPSHOT));
+    const repository = createHttpSettingsRepository("http://127.0.0.1:8787", fetchImpl);
+
+    await repository.save(buildSettingsPatch(VALID, "dummy-key"));
+
+    const body = JSON.parse(String(calls[0].init?.body)) as Record<string, unknown>;
+    expect(body.api_key).toBe("dummy-key");
+  });
+
+  it("422 invalid_settings 转成带错误码的可读异常", async () => {
+    const { fetchImpl } = fakeFetch(
+      jsonResponse(
+        { code: "invalid_settings", message: "base_url 必须以 http:// 或 https:// 开头" },
+        422,
+      ),
+    );
+    const repository = createHttpSettingsRepository("http://127.0.0.1:8787", fetchImpl);
+
+    await expect(repository.save(buildSettingsPatch(VALID, ""))).rejects.toMatchObject({
+      name: "SettingsRequestError",
+      code: "invalid_settings",
+      message: "base_url 必须以 http:// 或 https:// 开头",
+    });
+  });
+
+  it("500 storage_error 也保留服务端文案", async () => {
+    const { fetchImpl } = fakeFetch(
+      jsonResponse({ code: "storage_error", message: "设置读写失败，请稍后重试" }, 500),
+    );
+    const repository = createHttpSettingsRepository("http://127.0.0.1:8787", fetchImpl);
+
+    await expect(repository.load()).rejects.toMatchObject({
+      code: "storage_error",
+      message: "设置读写失败，请稍后重试",
+    });
+  });
+
+  it("网络失败给出可读的无法连接提示", async () => {
+    const { fetchImpl } = fakeFetch(new Error("Failed to fetch"));
+    const repository = createHttpSettingsRepository("http://127.0.0.1:8787", fetchImpl);
+
+    await expect(repository.load()).rejects.toBeInstanceOf(SettingsRequestError);
+    await expect(repository.load()).rejects.toThrow(/无法连接 core 服务/);
+  });
+});
+
+describe("describeSettingsError", () => {
+  it("带错误码输出，普通异常原样输出", () => {
+    expect(
+      describeSettingsError(new SettingsRequestError("设置值不合法", "invalid_settings")),
+    ).toBe("设置值不合法（invalid_settings）");
+    expect(describeSettingsError(new Error("boom"))).toBe("boom");
   });
 });

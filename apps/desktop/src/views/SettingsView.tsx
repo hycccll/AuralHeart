@@ -1,17 +1,19 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 
 import {
+  buildSettingsPatch,
+  describeSettingsError,
   hasSettingsErrors,
-  SETTINGS_STORAGE_KEY,
   settingsRepository,
   validateModelSettings,
   type ModelSettings,
   type SettingsErrors,
   type SettingsRepository,
+  type SettingsSnapshot,
 } from "../settings/settings";
 
 export interface SettingsViewProps {
-  /** 便于单测/后续换成 settings.get 接口实现；默认 localStorage 实现。 */
+  /** 测试/后续替换实现；默认走 core 的 GET/PATCH /settings。 */
   repository?: SettingsRepository;
 }
 
@@ -19,30 +21,75 @@ type Notice = { tone: "ok" | "error"; text: string };
 
 type EditableField = "base_url" | "model";
 
+type LoadPhase = "loading" | "ready" | "error";
+
 const INPUT_CLASS =
-  "w-full rounded-lg border border-night-700 bg-night-950/80 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-glow-400/70 focus:outline-none focus:ring-1 focus:ring-glow-400/40";
+  "w-full rounded-lg border border-night-700 bg-night-950/80 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-glow-400/70 focus:outline-none focus:ring-1 focus:ring-glow-400/40 disabled:opacity-50";
 
 /**
- * 设置页最小版（F1）。
+ * 设置页（F1 + T7-2b）。
  *
+ * 读写都走 core 的 HTTP 接口：打开时 `GET /settings`，保存时 `PATCH /settings`。
  * 字段顺序按产品口径：base_url（首位、醒目）→ model → api_key → 工具调用开关。
- * 默认值全部留空，**不在代码里写死任何地址或模型名**；占位文案只是输入提示。
- * api_key 允许为空（本地端点常见），保存时照常交给后续 B3 接口，不在前端拦死。
+ * api_key 只写不读：GET 只回 `has_api_key`，输入框永远不回显明文，留空保存表示
+ * 不修改原密钥。
  */
 export default function SettingsView({ repository = settingsRepository }: SettingsViewProps) {
-  const initial = useMemo(() => repository.load(), [repository]);
-  const [form, setForm] = useState<ModelSettings>(initial.settings);
-  /** 保存成功、当前已生效的配置；用来证明「保存即生效、不用重启」。 */
-  const [active, setActive] = useState<ModelSettings>(initial.settings);
+  const [form, setForm] = useState<ModelSettings>({
+    base_url: "",
+    model: "",
+    tools_enabled: false,
+  });
+  /** 用户本次输入的新密钥；提交成功后清空，界面只保留「已保存」占位。 */
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [hasApiKey, setHasApiKey] = useState(false);
+  /** 服务端当前生效的快照（读取或保存后更新）。 */
+  const [active, setActive] = useState<SettingsSnapshot | null>(null);
+  const [phase, setPhase] = useState<LoadPhase>("loading");
+  const [reloadToken, setReloadToken] = useState(0);
+  const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<SettingsErrors>({});
   /** 失焦过的字段才展示即时校验，避免刚打开就满屏红字。 */
   const [touched, setTouched] = useState<Record<EditableField, boolean>>({
     base_url: false,
     model: false,
   });
-  const [notice, setNotice] = useState<Notice | null>(
-    initial.error ? { tone: "error", text: initial.error } : null,
-  );
+  const [notice, setNotice] = useState<Notice | null>(null);
+
+  const busy = phase === "loading" || saving;
+
+  useEffect(() => {
+    let cancelled = false;
+    setPhase("loading");
+    setNotice(null);
+    repository
+      .load()
+      .then((snapshot) => {
+        if (cancelled) {
+          return;
+        }
+        setForm({
+          base_url: snapshot.base_url,
+          model: snapshot.model,
+          tools_enabled: snapshot.tools_enabled,
+        });
+        setApiKeyInput("");
+        setHasApiKey(snapshot.has_api_key);
+        setActive(snapshot);
+        setErrors({});
+        setPhase("ready");
+      })
+      .catch((error: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        setPhase("error");
+        setNotice({ tone: "error", text: `读取设置失败：${describeSettingsError(error)}` });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [repository, reloadToken]);
 
   function update<K extends keyof ModelSettings>(field: K, value: ModelSettings[K]): void {
     setForm((current) => ({ ...current, [field]: value }));
@@ -72,7 +119,7 @@ export default function SettingsView({ repository = settingsRepository }: Settin
     return validateModelSettings(form)[field];
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>): void {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setTouched({ base_url: true, model: true });
     const validation = validateModelSettings(form);
@@ -81,30 +128,38 @@ export default function SettingsView({ repository = settingsRepository }: Settin
       setNotice({ tone: "error", text: "请先修正标红的字段，再保存。" });
       return;
     }
+    setSaving(true);
     try {
-      repository.save(form);
-      // 保存即生效：同一份表单一保存就把新值作为当前生效配置。
-      setActive({ ...form });
-      setNotice({ tone: "ok", text: "已保存并立即生效（无需重启）。刷新应用后设置仍在。" });
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "保存失败：未知错误",
+      const snapshot = await repository.save(buildSettingsPatch(form, apiKeyInput));
+      // 保存即生效：用服务端返回的最新快照刷新表单与「当前生效配置」。
+      setForm({
+        base_url: snapshot.base_url,
+        model: snapshot.model,
+        tools_enabled: snapshot.tools_enabled,
       });
+      setApiKeyInput("");
+      setHasApiKey(snapshot.has_api_key);
+      setActive(snapshot);
+      setNotice({ tone: "ok", text: "已保存并立即生效（无需重启）。刷新/重启后仍生效。" });
+    } catch (error) {
+      setNotice({ tone: "error", text: `保存失败：${describeSettingsError(error)}` });
+    } finally {
+      setSaving(false);
     }
   }
 
   const baseUrlError = fieldError("base_url");
   const modelError = fieldError("model");
+  const apiKeyPlaceholder = hasApiKey ? "已保存（留空则不修改）" : "可选；本地端点可留空";
 
   return (
     <main className="mx-auto h-full w-full max-w-2xl overflow-y-auto px-6 py-6">
       <header className="mb-6 space-y-1">
         <h1 className="text-2xl font-light tracking-[0.16em] text-glow-300">设置</h1>
         <p className="text-xs text-slate-500">
-          接入你自己的 OpenAI 兼容模型服务。密钥只保存在本机（
-          <code className="rounded bg-night-800 px-1">{SETTINGS_STORAGE_KEY}</code>
-          ），不写日志、不进仓库。
+          接入你自己的 OpenAI 兼容模型服务。配置保存在 core 的本地数据库（
+          <code className="rounded bg-night-800 px-1">GET/PATCH /settings</code>
+          ），密钥只写不读，界面不显示明文。
         </p>
       </header>
 
@@ -130,6 +185,7 @@ export default function SettingsView({ repository = settingsRepository }: Settin
             aria-describedby={baseUrlError ? "settings-base-url-error" : "settings-base-url-hint"}
             autoComplete="off"
             spellCheck={false}
+            disabled={busy}
           />
           <p id="settings-base-url-hint" className="text-[11px] text-slate-500">
             必须形如 http(s)://host[:port][/path]；支持本地 http
@@ -165,6 +221,7 @@ export default function SettingsView({ repository = settingsRepository }: Settin
             aria-describedby={modelError ? "settings-model-error" : undefined}
             autoComplete="off"
             spellCheck={false}
+            disabled={busy}
           />
           {modelError ? (
             <p
@@ -178,7 +235,7 @@ export default function SettingsView({ repository = settingsRepository }: Settin
           ) : null}
         </div>
 
-        {/* 3. api_key：允许留空 */}
+        {/* 3. api_key：只写不读，留空不修改 */}
         <div className="space-y-1.5">
           <label htmlFor="settings-api-key" className="block text-sm text-slate-300">
             API Key
@@ -188,15 +245,20 @@ export default function SettingsView({ repository = settingsRepository }: Settin
             name="api_key"
             type="password"
             className={INPUT_CLASS}
-            placeholder="可选；本地端点可留空"
-            value={form.api_key}
-            onChange={(event) => update("api_key", event.target.value)}
+            placeholder={apiKeyPlaceholder}
+            value={apiKeyInput}
+            onChange={(event) => setApiKeyInput(event.target.value)}
             autoComplete="off"
             spellCheck={false}
+            disabled={busy}
           />
           <p className="text-[11px] text-slate-500">
-            输入框固定为密码类型；<span className="text-slate-400">留空允许保存</span>
-            ，本地端点通常不需要密钥（请求不带 Authorization）。
+            输入框固定为密码类型；
+            <span className="text-slate-400">
+              {hasApiKey
+                ? "服务端已保存密钥，输入框不回显；留空保存表示不修改。"
+                : "留空允许保存，本地端点通常不需要密钥（请求不带 Authorization）。"}
+            </span>
           </p>
         </div>
 
@@ -204,11 +266,12 @@ export default function SettingsView({ repository = settingsRepository }: Settin
         <div className="flex items-start gap-3 rounded-xl border border-night-700 bg-night-900/60 p-4">
           <input
             id="settings-tool-calling"
-            name="tool_calling"
+            name="tools_enabled"
             type="checkbox"
-            checked={form.tool_calling}
-            onChange={(event) => update("tool_calling", event.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded border-night-700 bg-night-950 text-glow-400 accent-glow-400"
+            checked={form.tools_enabled}
+            onChange={(event) => update("tools_enabled", event.target.checked)}
+            disabled={busy}
+            className="mt-0.5 h-4 w-4 rounded border-night-700 bg-night-950 text-glow-400 accent-glow-400 disabled:opacity-50"
           />
           <label htmlFor="settings-tool-calling" className="space-y-0.5 text-sm text-slate-300">
             <span className="block">允许模型调用工具</span>
@@ -221,13 +284,24 @@ export default function SettingsView({ repository = settingsRepository }: Settin
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
-            className="rounded-full bg-glow-400/15 px-6 py-2 text-sm text-glow-300 ring-1 ring-inset ring-glow-400/40 transition hover:bg-glow-400/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glow-300"
+            disabled={busy}
+            className="rounded-full bg-glow-400/15 px-6 py-2 text-sm text-glow-300 ring-1 ring-inset ring-glow-400/40 transition hover:bg-glow-400/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glow-300 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            保存设置
+            {saving ? "保存中…" : "保存设置"}
           </button>
-          <span className="text-[11px] text-slate-600">
-            当前为本地保存；后端 settings 接口（B3）就绪后切换到服务端。
-          </span>
+          {phase === "loading" ? (
+            <span className="text-[11px] text-slate-500">正在读取设置…</span>
+          ) : null}
+          {phase === "error" ? (
+            <button
+              type="button"
+              onClick={() => setReloadToken((token) => token + 1)}
+              className="rounded-full border border-night-700 px-4 py-1.5 text-xs text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+            >
+              重试读取
+            </button>
+          ) : null}
+          <span className="text-[11px] text-slate-600">保存即时生效；密钥只写不读。</span>
         </div>
 
         {notice ? (
@@ -246,27 +320,34 @@ export default function SettingsView({ repository = settingsRepository }: Settin
 
       <section className="mt-6 space-y-1 rounded-xl border border-night-700 bg-night-900/40 p-4 text-xs text-slate-400">
         <p className="text-sm text-slate-300">当前生效配置（保存后立即更新，无需重启）</p>
-        <p>
-          base_url：
-          <code className="text-slate-200">
-            {active.base_url.trim().length > 0 ? active.base_url : "（未填写）"}
-          </code>
-        </p>
-        <p>
-          模型：
-          <code className="text-slate-200">
-            {active.model.trim().length > 0 ? active.model : "（未填写）"}
-          </code>
-        </p>
-        <p>
-          密钥：
-          <span className="text-slate-200">
-            {active.api_key.trim().length > 0 ? "已设置（不显示明文）" : "未设置（按无 key 请求）"}
-          </span>
-          <span className="ml-2 text-slate-500">
-            {active.tool_calling ? "· 工具调用已开启" : "· 工具调用关闭"}
-          </span>
-        </p>
+        {active ? (
+          <>
+            <p>
+              base_url：
+              <code className="text-slate-200">
+                {active.base_url.trim().length > 0 ? active.base_url : "（未填写）"}
+              </code>
+            </p>
+            <p>
+              模型：
+              <code className="text-slate-200">
+                {active.model.trim().length > 0 ? active.model : "（未填写）"}
+              </code>
+            </p>
+            <p>
+              密钥：
+              <span className="text-slate-200">
+                {active.has_api_key ? "已保存（不显示明文）" : "未设置（按无 key 请求）"}
+              </span>
+              <span className="ml-2 text-slate-500">
+                {active.tools_enabled ? "· 工具调用已开启" : "· 工具调用关闭"}
+              </span>
+            </p>
+            <p className="text-[10px] text-slate-600">读取自 core GET /settings</p>
+          </>
+        ) : (
+          <p className="text-slate-500">尚未从 core 读取到设置。</p>
+        )}
       </section>
     </main>
   );

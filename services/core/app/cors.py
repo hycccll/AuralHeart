@@ -40,8 +40,9 @@ DEFAULT_CORS_ORIGINS: tuple[str, ...] = (
     "https://tauri.localhost",
 )
 
-#: 最小方法集：GET（健康探测）/ POST（后续 JSON API）。WS 握手不归 CORS 管。
-CORS_ALLOW_METHODS: tuple[str, ...] = ("GET", "POST")
+#: 最小方法集：GET（健康探测 / 读取设置）/ POST（JSON API）/ PATCH（设置更新，
+#: T7-2a 的 ``PATCH /settings``）。WS 握手不归 CORS 管。
+CORS_ALLOW_METHODS: tuple[str, ...] = ("GET", "POST", "PATCH")
 
 #: 最小头集：Accept（探测）与 Content-Type（后续 JSON 请求体）。
 CORS_ALLOW_HEADERS: tuple[str, ...] = ("Accept", "Content-Type")

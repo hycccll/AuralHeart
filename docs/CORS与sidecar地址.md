@@ -43,7 +43,8 @@ $env:LIAOXIN_CORS_ORIGINS = "http://127.0.0.1:1420,http://my-dev-host:5173"
 
 ## 4. 方法与头最小化、凭据关闭
 
-- `allow_methods = GET, POST`：当前只有健康探测（GET）与后续 JSON API（POST）。
+- `allow_methods = GET, POST, PATCH`：健康探测（GET）、JSON API（POST）与设置更新
+  （PATCH `/settings`，T7-2a）。
   **WebSocket 握手不受 CORS 约束**——浏览器对 WebSocket 升级请求不发 preflight、
   不检查 ACAO，所以 `/ws` 不需要也不依赖这里的配置。
 - `allow_headers = Accept, Content-Type`：探测请求与后续 JSON 请求体实际用到的头。

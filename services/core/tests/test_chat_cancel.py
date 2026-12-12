@@ -1,0 +1,85 @@
+"""T2-6：chat.cancel 真正中断上游流（不是只停发帧）。
+
+用自定义 ``httpx2.AsyncByteStream`` 模拟无限 SSE；被关闭时置位事件，证明
+``chat.cancel`` 让 CancelledError 穿透到 httpx 流并用 ``stream.aclose`` 关闭请求。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx2
+
+from tests.support_chat import (
+    app_for,
+    expect_error,
+    open_session,
+    runtime,
+    send_chat,
+)
+
+
+class _InfiniteSSEStream(httpx2.AsyncByteStream):
+    """无限 SSE 字节流；被关闭时置位事件（证明请求真的被中断）。"""
+
+    def __init__(self, closed: threading.Event) -> None:
+        self._closed = closed
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        line = (
+            "data: "
+            + json.dumps({"choices": [{"delta": {"content": "啪"}}]}, ensure_ascii=False)
+            + "\n\n"
+        ).encode()
+        while True:
+            yield line
+            await asyncio.sleep(0.02)
+
+    async def aclose(self) -> None:
+        self._closed.set()
+
+
+def test_cancel_interrupts_upstream_stream(tmp_path: Path) -> None:
+    upstream_closed = threading.Event()
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_InfiniteSSEStream(upstream_closed),
+        )
+
+    runtime_ = runtime(tmp_path, transport=httpx2.MockTransport(handler))
+
+    with app_for(runtime_) as client, client.websocket_connect("/ws") as ws:
+        open_session(ws)
+        send_chat(ws, "讲个很长很长的故事", trace_id="trace-cancel")
+        first = ws.receive_json()
+        assert first["type"] == "chat.delta"
+        turn_id = first["payload"]["turnId"]
+
+        ws.send_json(
+            {
+                "type": "chat.cancel",
+                "payload": {"turnId": turn_id},
+                "traceId": "trace-cancel-ack",
+            }
+        )
+        cancelled = expect_error(ws, "trace-cancel-ack")
+        assert cancelled["code"] == "cancelled"
+
+        # 取消后上游连接必须被真正关闭（httpx 调用了 stream.aclose）。
+        assert upstream_closed.wait(2.0), "取消后上游 SSE 连接没有被关闭"
+
+        # 不应再有本回合的 delta/done；用 ping→pong 验证顺序。
+        ws.send_json({"type": "ping", "traceId": "trace-after-cancel"})
+        while True:
+            message = ws.receive_json()
+            assert message["type"] not in {"chat.delta", "chat.done"}, message
+            if message["type"] == "pong":
+                assert message["traceId"] == "trace-after-cancel"
+                break

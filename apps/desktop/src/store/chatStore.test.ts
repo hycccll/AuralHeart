@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { describeWsError, type WsErrorEvent } from "../api/wsClient";
-import { useChatStore } from "./chatStore";
+import { describeToolActivity, useChatStore } from "./chatStore";
 
 function errorEvent(
   code: "model_unavailable" | "internal_error" = "model_unavailable",
@@ -128,6 +128,35 @@ describe("useChatStore", () => {
     expect(state.messages[1].status).toBe("cancelled");
     expect(state.messages[1].messageId).toBeNull();
     expect(state.streaming).toBe(false);
+  });
+
+  it("工具状态变成可读提示，回合结束后清空", () => {
+    useChatStore.getState().beginTurn("查一下记忆");
+    useChatStore.getState().applyDelta("turn-tool", "我先想想");
+    useChatStore.getState().noteToolStatus("turn-tool", "memory.search", "running");
+
+    expect(describeToolActivity(useChatStore.getState().toolActivity)).toBe(
+      "正在调用工具 memory.search…",
+    );
+
+    useChatStore.getState().finishTurn("turn-tool", { messageId: "msg-tool", toolCalls: [] });
+    expect(useChatStore.getState().toolActivity).toBeNull();
+  });
+
+  it("工具状态映射覆盖运行/成功/失败/未知", () => {
+    expect(describeToolActivity(null)).toBeNull();
+    expect(describeToolActivity({ turnId: "t", tool: "a", state: "running" })).toBe(
+      "正在调用工具 a…",
+    );
+    expect(describeToolActivity({ turnId: "t", tool: "a", state: "succeeded" })).toBe(
+      "工具 a 已完成",
+    );
+    expect(describeToolActivity({ turnId: "t", tool: "a", state: "failed" })).toBe(
+      "工具 a 调用失败，继续生成回复",
+    );
+    expect(describeToolActivity({ turnId: "t", tool: "a", state: "queued" })).toBe(
+      "工具 a：queued",
+    );
   });
 
   it("重试在没有历史输入时返回 null", () => {

@@ -41,6 +41,31 @@ export interface RetryTurn extends BeginTurn {
   text: string;
 }
 
+/** 工具调用的最近状态；用于在聊天区显示「正在调用工具 …」。 */
+export interface ToolActivity {
+  turnId: string;
+  tool: string;
+  state: string;
+}
+
+/** 把 tool.status 的 state 翻成可读提示；未知状态原样显示。 */
+export function describeToolActivity(activity: ToolActivity | null): string | null {
+  if (!activity) {
+    return null;
+  }
+  const state = activity.state.toLowerCase();
+  if (state === "running" || state === "started") {
+    return `正在调用工具 ${activity.tool}…`;
+  }
+  if (state === "succeeded" || state === "success" || state === "ok") {
+    return `工具 ${activity.tool} 已完成`;
+  }
+  if (state === "failed" || state === "error") {
+    return `工具 ${activity.tool} 调用失败，继续生成回复`;
+  }
+  return `工具 ${activity.tool}：${activity.state}`;
+}
+
 export interface ChatState {
   messages: ChatMessage[];
   /** WS 连接阶段，用于显示「已连接 / 重连中」 */
@@ -60,6 +85,8 @@ export interface ChatState {
   lastUserText: string | null;
   /** 最近一轮失败/取消/中断，界面据此显示重试按钮 */
   lastTurnFailed: boolean;
+  /** 最近一条 tool.status（工具调用提示），回合结束清空 */
+  toolActivity: ToolActivity | null;
   /** 本地消息 ID 计数，避免用随机数影响测试 */
   counter: number;
 
@@ -68,6 +95,7 @@ export interface ChatState {
   retryBegin(): RetryTurn | null;
   attachTurn(turnId: string): void;
   applyDelta(turnId: string, chunk: string): void;
+  noteToolStatus(turnId: string, tool: string, state: string): void;
   finishTurn(
     turnId: string,
     info: { messageId: string; toolCalls: Record<string, unknown>[] },
@@ -91,6 +119,7 @@ const INITIAL = {
   notice: null,
   lastUserText: null,
   lastTurnFailed: false,
+  toolActivity: null,
   counter: 0,
 };
 
@@ -153,6 +182,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       notice: null,
       lastUserText: trimmed,
       lastTurnFailed: false,
+      toolActivity: null,
     });
     return { assistantId: assistant.id };
   },
@@ -184,6 +214,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       error: null,
       notice: "重新发送上一条消息",
       lastTurnFailed: false,
+      toolActivity: null,
     });
     return { assistantId: assistant.id, text: state.lastUserText };
   },
@@ -224,12 +255,16 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     });
   },
 
+  noteToolStatus: (turnId, tool, state) => {
+    set({ toolActivity: { turnId, tool, state } });
+  },
+
   finishTurn: (turnId, info) => {
     const state = get();
     const index = streamingIndex(state.messages);
     if (index < 0) {
       // 已取消/已失败的回合可能仍收到 done：不覆盖本地最终状态。
-      set({ streaming: false, awaitingFirstDelta: false, activeTurnId: null });
+      set({ streaming: false, awaitingFirstDelta: false, activeTurnId: null, toolActivity: null });
       return;
     }
     const messages = [...state.messages];
@@ -251,6 +286,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       error: null,
       notice: null,
       lastTurnFailed: false,
+      toolActivity: null,
     });
   },
 
@@ -274,6 +310,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       awaitingFirstDelta: false,
       cancelRequested: false,
       lastTurnFailed: true,
+      toolActivity: null,
     });
   },
 
@@ -292,6 +329,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       awaitingFirstDelta: false,
       notice: "已取消本轮回复",
       lastTurnFailed: true,
+      toolActivity: null,
     });
   },
 
@@ -315,6 +353,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       cancelRequested: false,
       notice: "连接中断，已保留收到的内容；重连后可点重试。",
       lastTurnFailed: true,
+      toolActivity: null,
     });
   },
 

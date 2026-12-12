@@ -14,6 +14,7 @@ import {
   type WsErrorEvent,
   type WsInterruptedEvent,
   type WsOpenEvent,
+  type WsToolStatusEvent,
 } from "../api/wsClient";
 import { useChatStore } from "../store/chatStore";
 
@@ -83,6 +84,14 @@ function handleInterrupt(_event: WsInterruptedEvent): void {
   useChatStore.getState().interruptCurrentTurn();
 }
 
+/**
+ * 工具状态只做「正在调用工具 …」提示；工具结果由后端继续。
+ * 注意 chat.delta.text 一律按正文（content）渲染，reasoning 不进入聊天区。
+ */
+function handleToolStatus(event: WsToolStatusEvent): void {
+  useChatStore.getState().noteToolStatus(event.turnId, event.tool, event.state);
+}
+
 function handleError(event: WsErrorEvent): void {
   const store = useChatStore.getState();
   if (event.code === "cancelled") {
@@ -117,6 +126,7 @@ export function connectChat(): void {
       onDelta: handleDelta,
       onDone: handleDone,
       onInterrupted: handleInterrupt,
+      onToolStatus: handleToolStatus,
       onError: handleError,
     },
   });

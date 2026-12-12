@@ -8,7 +8,7 @@ import {
   sendChatMessage,
 } from "../chat/chatRuntime";
 import { StatusBadge, type BadgeTone } from "../components/StatusBadge";
-import { useChatStore, type ChatMessage } from "../store/chatStore";
+import { describeToolActivity, useChatStore, type ChatMessage } from "../store/chatStore";
 
 const PHASE_TEXT: Record<WsPhase, string> = {
   idle: "未连接",
@@ -53,8 +53,11 @@ function MessageBubble({ message }: { message: ChatMessage }) {
           </p>
         ) : message.status === "streaming" ? (
           <p className="text-slate-500">正在思考…</p>
+        ) : message.status === "done" ? (
+          // content 为空不是错误（工具回合或全被 reasoning 吃掉）。
+          <p className="text-slate-500">模型没有返回正文</p>
         ) : (
-          <p className="text-slate-500">（空回复）</p>
+          <p className="text-slate-500">（无内容）</p>
         )}
         {statusText ? (
           <p
@@ -79,6 +82,7 @@ export default function ChatView() {
   const error = useChatStore((state) => state.error);
   const notice = useChatStore((state) => state.notice);
   const lastTurnFailed = useChatStore((state) => state.lastTurnFailed);
+  const toolActivity = useChatStore((state) => state.toolActivity);
   const clearError = useChatStore((state) => state.clearError);
 
   const [draft, setDraft] = useState("");
@@ -115,6 +119,7 @@ export default function ChatView() {
   }
 
   const canRetry = lastTurnFailed && !streaming && messages.length > 0;
+  const toolLine = describeToolActivity(toolActivity);
 
   return (
     <main className="mx-auto flex h-full w-full max-w-3xl flex-col px-6 py-4">
@@ -156,6 +161,7 @@ export default function ChatView() {
         )}
       </div>
 
+      {toolLine ? <p className="pb-1 text-[11px] text-glow-300">{toolLine}</p> : null}
       {notice ? <p className="pb-2 text-[11px] text-amber-300">{notice}</p> : null}
 
       {error ? (

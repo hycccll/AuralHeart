@@ -137,19 +137,6 @@ export function connectChat(): void {
   client.connect();
 }
 
-/** 主动断开（调试/退出用）；之后可再 `connectChat()`。 */
-export function disconnectChat(): void {
-  client?.close();
-  client = null;
-  filters.clear();
-  useChatStore.getState().setPhase("closed");
-}
-
-/** 当前是否已建立连接（供 UI 显示发送提示）。 */
-export function isChatConnected(): boolean {
-  return client?.isOpen ?? false;
-}
-
 function transmit(text: string): boolean {
   const store = useChatStore.getState();
   const active = client;
@@ -214,11 +201,4 @@ export function cancelCurrentTurn(): void {
       // 连接已断：无需通知。
     }
   }
-}
-
-/** 测试用：清空连接与过滤器，不影响 store。 */
-export function resetChatRuntimeForTests(): void {
-  client?.close();
-  client = null;
-  filters.clear();
 }

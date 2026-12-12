@@ -8,13 +8,15 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.7",
+    # T2-1 ModelProvider 的 HTTP/SSE 客户端（httpx 的 pydantic 维护版；starlette
+    # 1.x 的 TestClient 也依赖它，故运行时与测试共用同一实现）。
+    "httpx2>=2.18.1",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
-    # starlette TestClient 在 starlette 1.x 使用 httpx2（httpx 已弃用告警）
-    "httpx2>=2.18.1",
+    # starlette 1.x 的 TestClient 使用 httpx2（httpx 已弃用告警）；已移入运行时依赖。
     # 代码质量（CI 与 pre-commit 共用）
     "ruff>=0.14",
     "mypy>=1.18",

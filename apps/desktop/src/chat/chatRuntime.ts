@@ -22,7 +22,7 @@ import { FeelingBlockFilter } from "./feelingFilter";
 
 /** P0 单角色（与 backend 的 characterId 约定一致）。 */
 export const CHAT_CHARACTER_ID = "lingxin";
-/** 默认上下文窗口；设置页暂未暴露，先与 T1-2 测试保持一致。 */
+/** 默认上下文窗口；设置页暂未暴露，先与 E2E 测试保持一致。 */
 export const CHAT_CONTEXT_WINDOW_TOKENS = 8192;
 
 let client: ChatWsClient | null = null;

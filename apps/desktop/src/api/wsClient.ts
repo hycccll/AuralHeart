@@ -1,14 +1,14 @@
 /**
  * core 的 WebSocket 客户端（T1-3）。
  *
- * 线上契约（以 `protocol/schema.json` + T1-2 服务端实现为准）：
+ * 线上契约（以 `protocol/schema.json` + WS 服务端实现为准）：
  *
  * - **单连接**：只连 `ws://<core-host>:<port>/ws`（`sessionWsUrl()`），没有
  *   `/ws/session?sessionId=` 这条路径。P0 单会话，会话由首条 `session.open`
  *   （`characterId` + `contextWindowTokens`）在连接上建立。
  * - **握手无 ack**：§8 没有 `session.opened`，服务端握手成功不回消息；因此
  *   `onOpen` 在 `session.open` 发出后立即回调，后续收到 `error` 才算握手失败。
- * - **传输帧**：T1-2 会在信封顶层附加 `traceId`（不属于 schema），并发送
+ * - **传输帧**：WS 服务端会在信封顶层附加 `traceId`（不属于 schema），并发送
  *   §8 之外的 `{"type":"ping"}`。本客户端解析前先摘掉 `traceId`，收到 `ping`
  *   回 `pong`（回带同一 traceId），否则 60s 后被服务端按静默断开。
  * - **流式**：`chat.delta` 按到达顺序累积到同一 `turnId`；`chat.done` 收尾并
@@ -39,7 +39,7 @@ import {
 /** `WebSocket.OPEN`；不直接引用 DOM 常量，便于测试注入假实现。 */
 const WS_OPEN = 1;
 
-/** T1-2 的传输心跳帧类型（§8 之外，只用于连接保活）。 */
+/** WS 服务端的传输心跳帧类型（§8 之外，只用于连接保活）。 */
 const TRANSPORT_PING = "ping";
 const TRANSPORT_PONG = "pong";
 
@@ -520,7 +520,7 @@ export class ChatWsClient {
       if (frameType === TRANSPORT_PONG) {
         return;
       }
-      // traceId 是 T1-2 的信封级传输元数据，不在 schema 内；解析前摘掉。
+      // traceId 是 WS 服务端的信封级传输元数据，不在 schema 内；解析前摘掉。
       delete frame.traceId;
     }
 
@@ -600,7 +600,7 @@ export class ChatWsClient {
     const turn = this.turns.get(payload.turnId);
     this.turns.delete(payload.turnId);
     if (turn?.cancelled) {
-      // 取消后服务端可能仍有一帧 done 在途（T1-2 约定取消后不发 done）；静默丢弃。
+      // 取消后服务端可能仍有一帧 done 在途（WS 服务端约定取消后不发 done）；静默丢弃。
       return;
     }
     this.handlers.onDone?.({

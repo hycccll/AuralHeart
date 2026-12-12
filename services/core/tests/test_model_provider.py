@@ -74,8 +74,9 @@ def _fake_upstream(
     chunks: Sequence[str],
     *,
     reject_tools: bool = False,
+    reject_status: int = 400,
 ) -> Starlette:
-    """进程内 SSE 假 upstream：默认 200 流式；``reject_tools`` 时带工具就 400。"""
+    """进程内 SSE 假 upstream：默认 200 流式；``reject_tools`` 时带工具就报错。"""
 
     async def endpoint(request: Request) -> Response:
         body = await request.json()
@@ -84,7 +85,7 @@ def _fake_upstream(
         if reject_tools and "tools" in body:
             return JSONResponse(
                 {"error": {"message": "tools are not supported by this model"}},
-                status_code=400,
+                status_code=reject_status,
             )
 
         async def generate() -> AsyncIterator[str]:
@@ -262,6 +263,26 @@ def test_tools_unsupported_falls_back_to_plain_text() -> None:
     received = asyncio.run(_collect(provider, tools=[{"type": "function"}]))
 
     assert "".join(chunk.text for chunk in received) == "纯文本也能聊"
+    assert provider.last_degraded is True
+    assert len(captured.bodies) == 2
+    assert "tools" in captured.bodies[0]
+    assert "tools" not in captured.bodies[1]
+
+
+def test_http_404_rejecting_tools_is_classified_as_tools_unsupported() -> None:
+    """上游用 404 拒绝工具时不能误报成「模型名不存在」，必须走纯文本降级。"""
+    captured = _Captured()
+    app = _fake_upstream(
+        captured,
+        _sse([_delta(content="纯文本降级")]),
+        reject_tools=True,
+        reject_status=404,
+    )
+    provider = ModelProvider(_config(), transport=_transport(app))
+
+    received = asyncio.run(_collect(provider, tools=[{"type": "function"}]))
+
+    assert "".join(chunk.text for chunk in received) == "纯文本降级"
     assert provider.last_degraded is True
     assert len(captured.bodies) == 2
     assert "tools" in captured.bodies[0]

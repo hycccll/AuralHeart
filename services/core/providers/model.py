@@ -423,6 +423,14 @@ class ModelProvider:
         lowered = safe_body.lower()
         if status_code == 401 or status_code == 403:
             return ModelError("模型鉴权失败，请检查设置里的 api_key", status_code=status_code)
+        # 先判定「上游拒绝工具」：有的端点用 404/400/422 报 tools 不支持，
+        # 若先按 404（模型名不存在）归类，降级路径永远不会触发。
+        if status_code in (400, 404, 422) and "tool" in lowered:
+            return ModelError(
+                "模型不支持工具调用，已降级为纯文本对话",
+                status_code=status_code,
+                tools_unsupported=True,
+            )
         if status_code == 404:
             return ModelError(
                 f"模型名 {self.config.model} 在服务端不存在，请检查设置",
@@ -433,12 +441,6 @@ class ModelProvider:
                 "模型服务限流或额度不足，请稍后再试",
                 retryable=True,
                 status_code=status_code,
-            )
-        if status_code in (400, 404, 422) and "tool" in lowered:
-            return ModelError(
-                "模型不支持工具调用，已降级为纯文本对话",
-                status_code=status_code,
-                tools_unsupported=True,
             )
         return ModelError(
             f"模型服务返回 HTTP {status_code}，请检查模型配置", status_code=status_code

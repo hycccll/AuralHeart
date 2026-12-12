@@ -12,14 +12,13 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from protocol import (
+from protocol.common import Direction, ErrorCode
+from protocol.registry import (
     ALL_MESSAGE_TYPES,
     CLIENT_MESSAGE_TYPES,
     MESSAGE_DIRECTIONS,
     SERVER_MESSAGE_TYPES,
     ClientMessage,
-    Direction,
-    ErrorCode,
     Message,
     ServerMessage,
 )

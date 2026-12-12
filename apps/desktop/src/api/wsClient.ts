@@ -108,7 +108,6 @@ export class ChatWsClient {
     const socket = this.socket;
     this.socket = null;
     this.phaseValue = "closed";
-
     interruptTurns(this.sink, "closed", code);
 
     if (socket !== null) {
@@ -119,7 +118,7 @@ export class ChatWsClient {
       try {
         socket.close(code, reason);
       } catch {
-        // 已经断开：主动关闭视为幂等。
+        // 幂等：已断开时忽略。
       }
     }
 
@@ -142,7 +141,6 @@ export class ChatWsClient {
     this.send("chat.send", payload);
   }
 
-  /** 先本地标记再发 chat.cancel；发送失败也不再追加该 turn。 */
   cancel(turnId: string): void {
     const turn = this.turns.get(turnId) ?? { text: "", cancelled: false };
     turn.cancelled = true;
@@ -161,7 +159,6 @@ export class ChatWsClient {
   private openSocket(): void {
     this.clearReconnectTimer();
     this.phaseValue = "connecting";
-
     let socket: WsSocketLike;
     try {
       socket = this.factory(this.url);
@@ -200,7 +197,7 @@ export class ChatWsClient {
       try {
         socket.close(1011, "session.open failed");
       } catch {
-        // 连接已坏，等 onclose 走重连。
+        // 等 onclose 走重连。
       }
       return;
     }
@@ -218,7 +215,6 @@ export class ChatWsClient {
     this.socket = null;
     const code = Number.isFinite(event.code) ? event.code : 1006;
     const reason = typeof event.reason === "string" ? event.reason : "";
-
     interruptTurns(this.sink, "disconnected", code);
 
     const willReconnect = !this.manualClose;

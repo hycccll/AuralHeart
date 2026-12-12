@@ -8,6 +8,7 @@ import {
   retryLastMessage,
   sendChatMessage,
 } from "../chat/chatRuntime";
+import CharacterPlaceholder from "../components/CharacterPlaceholder";
 import { StatusBadge, type BadgeTone } from "../components/StatusBadge";
 import { settingsRepository } from "../settings/settings";
 import { describeToolActivity, useChatStore, type ChatMessage } from "../store/chatStore";
@@ -169,28 +170,34 @@ export default function ChatView() {
         </div>
       </header>
 
-      <div
-        ref={listRef}
-        className="flex-1 space-y-3 overflow-y-auto py-4"
-        role="log"
-        aria-label="对话记录"
-        aria-live="polite"
-      >
-        {messages.length === 0 ? (
-          <div className="mx-auto max-w-md space-y-2 py-10 text-center text-sm text-slate-500">
-            <p>她还没完全醒来，但已经在听你说话了。</p>
-            <p className={settingsState === "missing" ? "text-amber-300/80" : "text-slate-500"}>
-              {chatEmptyText(settingsState)}
-            </p>
-            {settingsState === "missing" ? (
-              <p className="text-[11px] text-slate-600">
-                打开顶栏「设置」，填写 base_url 与模型名并保存即可。
+      <div className="flex min-h-0 flex-1 gap-4">
+        <aside className="shrink-0 self-start pt-4">
+          <CharacterPlaceholder />
+        </aside>
+
+        <div
+          ref={listRef}
+          className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto py-4"
+          role="log"
+          aria-label="对话记录"
+          aria-live="polite"
+        >
+          {messages.length === 0 ? (
+            <div className="mx-auto max-w-md space-y-2 py-10 text-center text-sm text-slate-500">
+              <p>她还没完全醒来，但已经在听你说话了。</p>
+              <p className={settingsState === "missing" ? "text-amber-300/80" : "text-slate-500"}>
+                {chatEmptyText(settingsState)}
               </p>
-            ) : null}
-          </div>
-        ) : (
-          messages.map((message) => <MessageBubble key={message.id} message={message} />)
-        )}
+              {settingsState === "missing" ? (
+                <p className="text-[11px] text-slate-600">
+                  打开顶栏「设置」，填写 base_url 与模型名并保存即可。
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            messages.map((message) => <MessageBubble key={message.id} message={message} />)
+          )}
+        </div>
       </div>
 
       {toolLine ? <p className="pb-1 text-[11px] text-glow-300">{toolLine}</p> : null}

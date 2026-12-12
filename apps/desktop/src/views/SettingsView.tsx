@@ -17,21 +17,36 @@ export interface SettingsViewProps {
 
 type Notice = { tone: "ok" | "error"; text: string };
 
+type EditableField = "base_url" | "model";
+
 const INPUT_CLASS =
   "w-full rounded-lg border border-night-700 bg-night-950/80 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-glow-400/70 focus:outline-none focus:ring-1 focus:ring-glow-400/40";
 
-/** 设置页最小版（F1）：模型 base_url / api_key / model / 工具调用开关。 */
+/**
+ * 设置页最小版（F1）。
+ *
+ * 字段顺序按产品口径：base_url（首位、醒目）→ model → api_key → 工具调用开关。
+ * 默认值全部留空，**不在代码里写死任何地址或模型名**；占位文案只是输入提示。
+ * api_key 允许为空（本地端点常见），保存时照常交给后续 B3 接口，不在前端拦死。
+ */
 export default function SettingsView({ repository = settingsRepository }: SettingsViewProps) {
   const initial = useMemo(() => repository.load(), [repository]);
   const [form, setForm] = useState<ModelSettings>(initial.settings);
+  /** 保存成功、当前已生效的配置；用来证明「保存即生效、不用重启」。 */
+  const [active, setActive] = useState<ModelSettings>(initial.settings);
   const [errors, setErrors] = useState<SettingsErrors>({});
+  /** 失焦过的字段才展示即时校验，避免刚打开就满屏红字。 */
+  const [touched, setTouched] = useState<Record<EditableField, boolean>>({
+    base_url: false,
+    model: false,
+  });
   const [notice, setNotice] = useState<Notice | null>(
     initial.error ? { tone: "error", text: initial.error } : null,
   );
 
   function update<K extends keyof ModelSettings>(field: K, value: ModelSettings[K]): void {
     setForm((current) => ({ ...current, [field]: value }));
-    // 用户开始修正时先撤掉该字段的报错，保存时统一再校验。
+    // 用户开始修正时先撤掉该字段的提交期报错；失焦后由即时校验接管。
     setErrors((current) => {
       if (!(field in current)) {
         return current;
@@ -42,8 +57,24 @@ export default function SettingsView({ repository = settingsRepository }: Settin
     });
   }
 
+  function markTouched(field: EditableField): void {
+    setTouched((current) => (current[field] ? current : { ...current, [field]: true }));
+  }
+
+  /** 提交期错误优先；失焦后按当前输入实时算，实现「非法 URL 即时提示」。 */
+  function fieldError(field: EditableField): string | undefined {
+    if (errors[field]) {
+      return errors[field];
+    }
+    if (!touched[field]) {
+      return undefined;
+    }
+    return validateModelSettings(form)[field];
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
+    setTouched({ base_url: true, model: true });
     const validation = validateModelSettings(form);
     setErrors(validation);
     if (hasSettingsErrors(validation)) {
@@ -52,7 +83,9 @@ export default function SettingsView({ repository = settingsRepository }: Settin
     }
     try {
       repository.save(form);
-      setNotice({ tone: "ok", text: "已保存。刷新应用后设置仍在。" });
+      // 保存即生效：同一份表单一保存就把新值作为当前生效配置。
+      setActive({ ...form });
+      setNotice({ tone: "ok", text: "已保存并立即生效（无需重启）。刷新应用后设置仍在。" });
     } catch (error) {
       setNotice({
         tone: "error",
@@ -60,6 +93,9 @@ export default function SettingsView({ repository = settingsRepository }: Settin
       });
     }
   }
+
+  const baseUrlError = fieldError("base_url");
+  const modelError = fieldError("model");
 
   return (
     <main className="mx-auto h-full w-full max-w-2xl overflow-y-auto px-6 py-6">
@@ -73,55 +109,45 @@ export default function SettingsView({ repository = settingsRepository }: Settin
       </header>
 
       <form className="space-y-5" onSubmit={handleSubmit} noValidate>
-        <div className="space-y-1.5">
-          <label htmlFor="settings-base-url" className="block text-sm text-slate-300">
+        {/* 1. base_url：首位、醒目 */}
+        <section className="space-y-2 rounded-xl border border-glow-400/25 bg-glow-400/5 p-4">
+          <label htmlFor="settings-base-url" className="block text-base font-medium text-glow-200">
             模型服务 base_url
+            <span className="ml-2 rounded bg-glow-400/10 px-1.5 py-0.5 text-[10px] font-normal text-glow-300">
+              先填这里
+            </span>
           </label>
           <input
             id="settings-base-url"
             name="base_url"
             type="text"
             className={INPUT_CLASS}
-            placeholder="https://api.openai.com/v1"
+            placeholder="http://127.0.0.1:47831/v1"
             value={form.base_url}
             onChange={(event) => update("base_url", event.target.value)}
-            aria-invalid={Boolean(errors.base_url)}
-            aria-describedby={
-              errors.base_url ? "settings-base-url-error" : "settings-base-url-hint"
-            }
+            onBlur={() => markTouched("base_url")}
+            aria-invalid={Boolean(baseUrlError)}
+            aria-describedby={baseUrlError ? "settings-base-url-error" : "settings-base-url-hint"}
             autoComplete="off"
             spellCheck={false}
           />
           <p id="settings-base-url-hint" className="text-[11px] text-slate-500">
-            必须形如 http(s)://host[:port][/path]；本地 Ollama 可用 http://127.0.0.1:11434/v1
+            必须形如 http(s)://host[:port][/path]；支持本地 http
+            地址。留空时提示请先填写，不使用任何内置默认地址。
           </p>
-          {errors.base_url ? (
-            <p id="settings-base-url-error" role="alert" className="text-[11px] text-rose-300">
-              {errors.base_url}
+          {baseUrlError ? (
+            <p
+              id="settings-base-url-error"
+              role="alert"
+              aria-live="polite"
+              className="text-[11px] text-rose-300"
+            >
+              {baseUrlError}
             </p>
           ) : null}
-        </div>
+        </section>
 
-        <div className="space-y-1.5">
-          <label htmlFor="settings-api-key" className="block text-sm text-slate-300">
-            API Key
-          </label>
-          <input
-            id="settings-api-key"
-            name="api_key"
-            type="password"
-            className={INPUT_CLASS}
-            placeholder="sk-…（本地推理服务可留空）"
-            value={form.api_key}
-            onChange={(event) => update("api_key", event.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <p className="text-[11px] text-slate-500">
-            输入框固定为密码类型；留空表示服务端不校验密钥。
-          </p>
-        </div>
-
+        {/* 2. model */}
         <div className="space-y-1.5">
           <label htmlFor="settings-model" className="block text-sm text-slate-300">
             模型名
@@ -131,21 +157,50 @@ export default function SettingsView({ repository = settingsRepository }: Settin
             name="model"
             type="text"
             className={INPUT_CLASS}
-            placeholder="gpt-4o-mini"
+            placeholder="qwen4-35b-a3b-ud-iq4_xs"
             value={form.model}
             onChange={(event) => update("model", event.target.value)}
-            aria-invalid={Boolean(errors.model)}
-            aria-describedby={errors.model ? "settings-model-error" : undefined}
+            onBlur={() => markTouched("model")}
+            aria-invalid={Boolean(modelError)}
+            aria-describedby={modelError ? "settings-model-error" : undefined}
             autoComplete="off"
             spellCheck={false}
           />
-          {errors.model ? (
-            <p id="settings-model-error" role="alert" className="text-[11px] text-rose-300">
-              {errors.model}
+          {modelError ? (
+            <p
+              id="settings-model-error"
+              role="alert"
+              aria-live="polite"
+              className="text-[11px] text-rose-300"
+            >
+              {modelError}
             </p>
           ) : null}
         </div>
 
+        {/* 3. api_key：允许留空 */}
+        <div className="space-y-1.5">
+          <label htmlFor="settings-api-key" className="block text-sm text-slate-300">
+            API Key
+          </label>
+          <input
+            id="settings-api-key"
+            name="api_key"
+            type="password"
+            className={INPUT_CLASS}
+            placeholder="可选；本地端点可留空"
+            value={form.api_key}
+            onChange={(event) => update("api_key", event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <p className="text-[11px] text-slate-500">
+            输入框固定为密码类型；<span className="text-slate-400">留空允许保存</span>
+            ，本地端点通常不需要密钥（请求不带 Authorization）。
+          </p>
+        </div>
+
+        {/* 4. 工具调用 */}
         <div className="flex items-start gap-3 rounded-xl border border-night-700 bg-night-900/60 p-4">
           <input
             id="settings-tool-calling"
@@ -188,6 +243,31 @@ export default function SettingsView({ repository = settingsRepository }: Settin
           </p>
         ) : null}
       </form>
+
+      <section className="mt-6 space-y-1 rounded-xl border border-night-700 bg-night-900/40 p-4 text-xs text-slate-400">
+        <p className="text-sm text-slate-300">当前生效配置（保存后立即更新，无需重启）</p>
+        <p>
+          base_url：
+          <code className="text-slate-200">
+            {active.base_url.trim().length > 0 ? active.base_url : "（未填写）"}
+          </code>
+        </p>
+        <p>
+          模型：
+          <code className="text-slate-200">
+            {active.model.trim().length > 0 ? active.model : "（未填写）"}
+          </code>
+        </p>
+        <p>
+          密钥：
+          <span className="text-slate-200">
+            {active.api_key.trim().length > 0 ? "已设置（不显示明文）" : "未设置（按无 key 请求）"}
+          </span>
+          <span className="ml-2 text-slate-500">
+            {active.tool_calling ? "· 工具调用已开启" : "· 工具调用关闭"}
+          </span>
+        </p>
+      </section>
     </main>
   );
 }

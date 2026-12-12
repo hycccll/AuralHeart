@@ -18,11 +18,11 @@
 
 /** 用户自带的 OpenAI 兼容模型服务配置。 */
 export interface ModelSettings {
-  /** 形如 https://api.openai.com/v1 或 http://127.0.0.1:11434/v1 */
+  /** 形如 http(s)://host[:port][/path]；默认留空，不使用任何内置地址 */
   base_url: string;
   /** API 密钥；本地推理服务可留空 */
   api_key: string;
-  /** 模型名，如 gpt-4o-mini / qwen2.5 */
+  /** 模型名；默认留空，占位提示只是输入示例 */
   model: string;
   /** 是否允许模型调用工具（memory.search 等） */
   tool_calling: boolean;
@@ -74,7 +74,7 @@ export function validateModelSettings(settings: ModelSettings): SettingsErrors {
     errors.base_url = "base_url 必须形如 http(s)://host[:port][/path]";
   }
   if (settings.model.trim().length === 0) {
-    errors.model = "请填写模型名，例如 gpt-4o-mini";
+    errors.model = "请填写模型名（使用服务端提供的模型 ID）";
   }
   return errors;
 }

@@ -16,7 +16,7 @@ import {
 const VALID: ModelSettings = {
   base_url: "https://api.example.com/v1",
   api_key: "sk-test-not-real",
-  model: "gpt-4o-mini",
+  model: "demo-model",
   tool_calling: true,
 };
 
@@ -31,16 +31,25 @@ function repositoryWith(initial: string | null): {
   return { repository: createLocalSettingsRepository(storage), storage };
 }
 
+describe("默认值", () => {
+  it("默认配置全部留空，不写死任何地址或模型名（占位只在 UI 文案里）", () => {
+    expect(DEFAULT_MODEL_SETTINGS.base_url).toBe("");
+    expect(DEFAULT_MODEL_SETTINGS.model).toBe("");
+    expect(DEFAULT_MODEL_SETTINGS.api_key).toBe("");
+    expect(DEFAULT_MODEL_SETTINGS.tool_calling).toBe(false);
+  });
+});
+
 describe("isValidBaseUrl", () => {
   it("接受 http 与 https 的绝对地址", () => {
     expect(isValidBaseUrl("http://127.0.0.1:11434/v1")).toBe(true);
-    expect(isValidBaseUrl("https://api.openai.com/v1")).toBe(true);
+    expect(isValidBaseUrl("https://example.com/v1")).toBe(true);
     expect(isValidBaseUrl("  https://example.com  ")).toBe(true);
   });
 
   it("拒绝缺少协议、非 http(s) 或畸形地址", () => {
     expect(isValidBaseUrl("")).toBe(false);
-    expect(isValidBaseUrl("api.openai.com/v1")).toBe(false);
+    expect(isValidBaseUrl("example.com/v1")).toBe(false);
     expect(isValidBaseUrl("ftp://example.com")).toBe(false);
     expect(isValidBaseUrl("http://")).toBe(false);
     expect(isValidBaseUrl("ht tp://example.com")).toBe(false);

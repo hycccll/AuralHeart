@@ -69,6 +69,9 @@ function MessageBubble({ message }: { message: ChatMessage }) {
             {message.status === "error" && message.errorLabel ? `：${message.errorLabel}` : ""}
           </p>
         ) : null}
+        {message.finishReason === "length" ? (
+          <p className="mt-1 text-[11px] text-amber-300">回复被截断（finish_reason=length）</p>
+        ) : null}
       </div>
     </div>
   );

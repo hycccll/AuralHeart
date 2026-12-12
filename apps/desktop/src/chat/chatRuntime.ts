@@ -76,7 +76,11 @@ function handleDone(event: WsDoneEvent): void {
   if (tail.length > 0) {
     store.applyDelta(event.turnId, tail);
   }
-  store.finishTurn(event.turnId, { messageId: event.messageId, toolCalls: event.toolCalls });
+  store.finishTurn(event.turnId, {
+    messageId: event.messageId,
+    toolCalls: event.toolCalls,
+    finishReason: event.finishReason,
+  });
 }
 
 function handleInterrupt(_event: WsInterruptedEvent): void {
@@ -131,19 +135,6 @@ export function connectChat(): void {
     },
   });
   client.connect();
-}
-
-/** 主动断开（调试/退出用）；之后可再 `connectChat()`。 */
-export function disconnectChat(): void {
-  client?.close();
-  client = null;
-  filters.clear();
-  useChatStore.getState().setPhase("closed");
-}
-
-/** 当前是否已建立连接（供 UI 显示发送提示）。 */
-export function isChatConnected(): boolean {
-  return client?.isOpen ?? false;
 }
 
 function transmit(text: string): boolean {
@@ -210,11 +201,4 @@ export function cancelCurrentTurn(): void {
       // 连接已断：无需通知。
     }
   }
-}
-
-/** 测试用：清空连接与过滤器，不影响 store。 */
-export function resetChatRuntimeForTests(): void {
-  client?.close();
-  client = null;
-  filters.clear();
 }

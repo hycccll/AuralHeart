@@ -155,6 +155,10 @@ export interface ChatDonePayload {
    * 本轮工具调用摘要；元素结构 §8 未定义，P0 可为空数组
    */
   toolCalls: Record<string, unknown>[];
+  /**
+   * 模型结束原因（stop/length/tool_calls 等，原样透传上游 finish_reason）；§8 未定义，T2-6 追加的可选字段，未知时省略
+   */
+  finishReason?: string | null;
 }
 
 export interface ChatSend {
@@ -539,6 +543,20 @@ export const PROTOCOL_DEFS: Readonly<Record<string, ProtocolSchemaNode>> = {
             properties: {},
             additionalProperties: true,
           },
+        },
+      },
+      finishReason: {
+        required: false,
+        schema: {
+          kind: "union",
+          options: [
+            {
+              kind: "string",
+            },
+            {
+              kind: "null",
+            },
+          ],
         },
       },
     },

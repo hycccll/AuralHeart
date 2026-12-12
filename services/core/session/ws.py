@@ -43,7 +43,7 @@ import time
 import uuid
 from collections.abc import Coroutine
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -67,6 +67,10 @@ logger = logging.getLogger(__name__)
 
 #: handler 内部异常回给客户端的固定文案（不含异常文本，避免泄漏路径/实现细节）。
 _INTERNAL_ERROR_TEXT = "服务端内部错误，请稍后重试"
+
+
+if TYPE_CHECKING:
+    from session.chat import ChatRuntime
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,10 +118,13 @@ class ClientSession:
         websocket: WebSocket,
         registry: HandlerRegistry,
         config: ServerConfig,
+        chat_runtime: ChatRuntime | None = None,
     ) -> None:
         self._websocket = websocket
         self._registry = registry
         self.config = config
+        #: T2-6 聊天运行时（读设置 → ModelProvider）；None 时 chat.send 回可读错误。
+        self.chat_runtime = chat_runtime
         self.connection_id = f"ws-{uuid.uuid4().hex[:12]}"
         self.character_id: str | None = None
         self.context_window_tokens: int | None = None
@@ -452,12 +459,18 @@ class ClientSession:
 
 
 class WebSocketEndpoint:
-    """把注册表与配置绑定到 FastAPI 的 WS 路由。"""
+    """把注册表、配置与聊天运行时绑定到 FastAPI 的 WS 路由。"""
 
-    def __init__(self, registry: HandlerRegistry, config: ServerConfig | None = None) -> None:
+    def __init__(
+        self,
+        registry: HandlerRegistry,
+        config: ServerConfig | None = None,
+        chat_runtime: ChatRuntime | None = None,
+    ) -> None:
         self.registry = registry
         self.config = config if config is not None else ServerConfig()
+        self.chat_runtime = chat_runtime
 
     async def handle(self, websocket: WebSocket) -> None:
-        session = ClientSession(websocket, self.registry, self.config)
+        session = ClientSession(websocket, self.registry, self.config, self.chat_runtime)
         await session.run()

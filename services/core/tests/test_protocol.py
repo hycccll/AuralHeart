@@ -143,7 +143,7 @@ EXPECTED_PAYLOAD_KEYS: dict[str, set[str]] = {
     "action.done": {"actionId"},
     "settings.get": set(),
     "chat.delta": {"turnId", "text"},
-    "chat.done": {"turnId", "messageId", "toolCalls"},
+    "chat.done": {"turnId", "messageId", "toolCalls", "finishReason"},
     "tool.status": {"turnId", "tool", "state"},
     "emotion.update": {"state", "feeling"},
     "memory.debug": {"injectedIds", "suppressedIds", "budget"},

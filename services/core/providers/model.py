@@ -411,6 +411,11 @@ class ModelProvider:
                 for index, data in sorted(tool_buffer.items())
             )
             yield ModelChunk(tool_calls=calls, finish_reason=finish_reason or "tool_calls")
+        elif finish_reason is not None:
+            # 纯文本流：上游通常只在末帧给 finish_reason（该帧没有 content/reasoning），
+            # 补一帧只带结束原因的增量，保证 chat.done 能带上 finishReason
+            # （B1 follow-up：末帧被 _has_content 过滤的问题在此修复）。
+            yield ModelChunk(finish_reason=finish_reason)
 
     def _http_error(self, status_code: int, body: str) -> ModelError:
         """把上游 HTTP 错误翻译成不含密钥的可读错误。"""

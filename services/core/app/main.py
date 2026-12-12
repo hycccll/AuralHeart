@@ -29,6 +29,7 @@ from app import __version__
 from app.cors import add_cors
 from config.settings import SettingsError, SettingsService
 from memory.db import Database, default_db_path
+from session.chat import ChatRuntime
 from session.handlers import build_default_registry
 from session.registry import HandlerRegistry
 from session.ws import ServerConfig, WebSocketEndpoint
@@ -63,8 +64,9 @@ def create_app(
     config: ServerConfig | None = None,
     registry: HandlerRegistry | None = None,
     settings_service: SettingsService | None = None,
+    chat_runtime: ChatRuntime | None = None,
 ) -> FastAPI:
-    """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表/设置服务）。"""
+    """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表/设置/聊天运行时）。"""
     app = FastAPI(title="聆心 Core", version=__version__, lifespan=lifespan)
 
     # T1-5：webview（vite/tauri origin）跨源访问 /healthz 等需要 CORS 头，
@@ -73,10 +75,6 @@ def create_app(
 
     ws_config = config if config is not None else ServerConfig()
     ws_registry = registry if registry is not None else build_default_registry()
-    endpoint = WebSocketEndpoint(ws_registry, ws_config)
-    # 暴露给测试与后续任务接线（注册新 handler / 检查配置），不参与线上协议。
-    app.state.ws_config = ws_config
-    app.state.handler_registry = ws_registry
 
     # 设置服务：注入优先（测试/联调），否则用默认数据目录（首次读写才建库）。
     settings = (
@@ -85,6 +83,15 @@ def create_app(
         else SettingsService(Database(default_db_path()))
     )
     app.state.settings_service = settings
+
+    # T2-6 聊天运行时：每回合读最新设置建 provider（保存设置后无需重启）。
+    runtime = chat_runtime if chat_runtime is not None else ChatRuntime(settings)
+    app.state.chat_runtime = runtime
+
+    endpoint = WebSocketEndpoint(ws_registry, ws_config, runtime)
+    # 暴露给测试与后续任务接线（注册新 handler / 检查配置），不参与线上协议。
+    app.state.ws_config = ws_config
+    app.state.handler_registry = ws_registry
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

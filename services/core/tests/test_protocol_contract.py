@@ -1,15 +1,15 @@
-"""协议契约测试：§8 每条消息的样例、错误路径与 schema.json 一致性。
+"""协议契约测试：消息清单/type↔model 映射/方向、通用解析错误、schema.json 一致性。
 
 运行（在 services/core 下）::
 
-    uv run pytest -q tests/test_protocol.py
+    uv run pytest -q tests/test_protocol_contract.py
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -22,153 +22,16 @@ from protocol import (
     SERVER_MESSAGE_TYPES,
     Direction,
     ErrorCode,
-    ErrorMessage,
-    Message,
     ProtocolError,
-    dump_message,
-    message_to_dict,
-    parse_client_message,
     parse_message,
-    parse_server_message,
 )
 from protocol.generate import DEFAULT_OUTPUT, check_schema, render_schema
-
-# ---------------------------------------------------------------------------
-# §8 的 17 条消息样例
-# ---------------------------------------------------------------------------
-
-CLIENT_SAMPLES: dict[str, dict[str, Any]] = {
-    "session.open": {
-        "type": "session.open",
-        "payload": {"characterId": "char-001", "contextWindowTokens": 32768},
-    },
-    "chat.send": {
-        "type": "chat.send",
-        "payload": {"text": "今天有点累，陪我说说话。"},
-    },
-    "chat.cancel": {
-        "type": "chat.cancel",
-        "payload": {"turnId": "turn-001"},
-    },
-    "action.done": {
-        "type": "action.done",
-        "payload": {"actionId": "act-001"},
-    },
-    # 以下 5 条 §8 只写了用途，未定义载荷键，P0 用空对象示例。
-    "memory.list": {"type": "memory.list", "payload": {}},
-    "memory.delete": {"type": "memory.delete", "payload": {}},
-    "memory.export": {"type": "memory.export", "payload": {}},
-    "settings.get": {"type": "settings.get", "payload": {}},
-    "settings.patch": {"type": "settings.patch", "payload": {}},
-}
-
-SERVER_SAMPLES: dict[str, dict[str, Any]] = {
-    "chat.delta": {
-        "type": "chat.delta",
-        "payload": {"turnId": "turn-001", "text": "我在。"},
-    },
-    "chat.done": {
-        "type": "chat.done",
-        "payload": {"turnId": "turn-001", "messageId": "msg-001", "toolCalls": []},
-    },
-    "tool.status": {
-        "type": "tool.status",
-        "payload": {"turnId": "turn-001", "tool": "memory.search", "state": "running"},
-    },
-    "emotion.update": {
-        "type": "emotion.update",
-        "payload": {
-            "state": {
-                "valence": 0.2,
-                "arousal": 0.4,
-                "energy": 0.6,
-                "closeness": 0.7,
-                "moodLabel": "平静",
-            },
-            "feeling": {
-                "emotion": "calm",
-                "trust": 0.7,
-                "attachment": 0.5,
-                "security": 0.6,
-                "connection": 0.5,
-            },
-        },
-    },
-    "memory.debug": {
-        "type": "memory.debug",
-        "payload": {"injectedIds": [], "suppressedIds": [], "budget": {}},
-    },
-    # §8 只写「表现层用」，未定义载荷键。
-    "world.snapshot": {"type": "world.snapshot", "payload": {}},
-    "action.start": {
-        "type": "action.start",
-        "payload": {"actionId": "act-001"},
-    },
-    "error": {
-        "type": "error",
-        "payload": {"code": "model_unavailable", "message": "模型暂时不可用", "retryable": True},
-    },
-}
-
-SAMPLES: dict[str, dict[str, Any]] = {**CLIENT_SAMPLES, **SERVER_SAMPLES}
-
-EXPECTED_CLIENT_MESSAGE_TYPES = (
-    "session.open",
-    "chat.send",
-    "chat.cancel",
-    "action.done",
-    "memory.list",
-    "memory.delete",
-    "memory.export",
-    "settings.get",
-    "settings.patch",
+from tests.support_protocol import (
+    EXPECTED_CLIENT_MESSAGE_TYPES,
+    EXPECTED_SERVER_MESSAGE_TYPES,
+    OPAQUE_PAYLOAD_MESSAGES,
+    SAMPLES,
 )
-
-EXPECTED_SERVER_MESSAGE_TYPES = (
-    "chat.delta",
-    "chat.done",
-    "tool.status",
-    "emotion.update",
-    "memory.debug",
-    "world.snapshot",
-    "action.start",
-    "error",
-)
-
-# §8 里写明了载荷键的消息；逐字段核对，防止自创/漏写业务字段。
-EXPECTED_PAYLOAD_KEYS: dict[str, set[str]] = {
-    "session.open": {"characterId", "contextWindowTokens"},
-    "chat.send": {"text", "attachments"},
-    "chat.cancel": {"turnId"},
-    "action.done": {"actionId"},
-    "settings.get": set(),
-    "chat.delta": {"turnId", "text"},
-    "chat.done": {"turnId", "messageId", "toolCalls", "finishReason"},
-    "tool.status": {"turnId", "tool", "state"},
-    "emotion.update": {"state", "feeling"},
-    "memory.debug": {"injectedIds", "suppressedIds", "budget"},
-    "action.start": {"actionId"},
-    "error": {"code", "message", "retryable"},
-}
-
-# §8 未定义载荷键、允许透传的消息。
-OPAQUE_PAYLOAD_MESSAGES = {
-    "memory.list",
-    "memory.delete",
-    "memory.export",
-    "settings.patch",
-    "world.snapshot",
-}
-
-REQUIRED_ERROR_CODES = {
-    "protocol_error",
-    "unknown_message",
-    "model_unavailable",
-    "tool_timeout",
-    "cancelled",
-    "internal_error",
-}
-
 
 # ---------------------------------------------------------------------------
 # 消息清单 / 模型结构
@@ -182,13 +45,6 @@ def test_message_catalog_matches_design_section_8() -> None:
     assert len(set(ALL_MESSAGE_TYPES)) == 17
     assert set(SAMPLES) == set(ALL_MESSAGE_TYPES)
     assert set(MODEL_BY_TYPE) == set(ALL_MESSAGE_TYPES)
-
-
-@pytest.mark.parametrize("msg_type", sorted(EXPECTED_PAYLOAD_KEYS))
-def test_payload_field_names_match_design_section_8(msg_type: str) -> None:
-    payload_model = MODEL_BY_TYPE[msg_type].model_fields["payload"].annotation
-    assert payload_model is not None
-    assert set(payload_model.model_fields) == EXPECTED_PAYLOAD_KEYS[msg_type]
 
 
 @pytest.mark.parametrize("msg_type", sorted(OPAQUE_PAYLOAD_MESSAGES))
@@ -206,37 +62,7 @@ def test_message_direction_metadata() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 合法样例：序列化 / 反序列化
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("msg_type", ALL_MESSAGE_TYPES)
-def test_every_message_roundtrips(msg_type: str) -> None:
-    sample = SAMPLES[msg_type]
-    is_client = msg_type in CLIENT_MESSAGE_TYPES
-    parser: Callable[[str | bytes | Mapping[str, Any]], Message] = (
-        parse_client_message if is_client else parse_server_message
-    )
-
-    message = parser(sample)
-    assert message.type == msg_type
-    expected_direction = Direction.CLIENT_TO_SERVER if is_client else Direction.SERVER_TO_CLIENT
-    assert message.direction is expected_direction
-
-    wire_text = dump_message(message)
-    assert isinstance(wire_text, str)
-    encoded = json.loads(wire_text)
-    assert encoded["type"] == msg_type
-    assert encoded["payload"] == sample["payload"]
-    assert message_to_dict(message) == encoded
-
-    assert parse_message(wire_text) == message
-    assert parse_message(message_to_dict(message)) == message
-    assert parser(encoded) == message
-
-
-# ---------------------------------------------------------------------------
-# 错误路径：可读错误
+# 通用解析错误：可读错误
 # ---------------------------------------------------------------------------
 
 
@@ -276,33 +102,6 @@ def test_missing_payload_is_readable() -> None:
     assert "缺少必填字段" in exc_info.value.message
 
 
-def test_missing_payload_field_is_readable() -> None:
-    with pytest.raises(ProtocolError) as exc_info:
-        parse_client_message({"type": "session.open", "payload": {"characterId": "char-001"}})
-
-    assert exc_info.value.code is ErrorCode.PROTOCOL_ERROR
-    assert "contextWindowTokens" in exc_info.value.message
-    assert "缺少必填字段" in exc_info.value.message
-
-
-def test_extra_payload_field_is_rejected_readably() -> None:
-    with pytest.raises(ProtocolError) as exc_info:
-        parse_client_message({"type": "chat.send", "payload": {"text": "hi", "inventedField": 1}})
-
-    assert exc_info.value.code is ErrorCode.PROTOCOL_ERROR
-    assert "inventedField" in exc_info.value.message
-    assert "不允许的字段" in exc_info.value.message
-
-
-def test_wrong_direction_is_rejected() -> None:
-    with pytest.raises(ProtocolError) as exc_info:
-        parse_server_message({"type": "chat.send", "payload": {"text": "hi"}})
-
-    assert exc_info.value.code is ErrorCode.PROTOCOL_ERROR
-    assert "方向错误" in exc_info.value.message
-    assert "c2s" in exc_info.value.message
-
-
 def test_invalid_json_is_readable() -> None:
     with pytest.raises(ProtocolError) as exc_info:
         parse_message("{not-json")
@@ -326,40 +125,6 @@ def test_protocol_error_can_become_error_payload() -> None:
         "message": "坏消息",
         "retryable": True,
     }
-
-
-# ---------------------------------------------------------------------------
-# error 错误码
-# ---------------------------------------------------------------------------
-
-
-def test_error_code_enum_covers_required_scenarios() -> None:
-    assert {code.value for code in ErrorCode} >= REQUIRED_ERROR_CODES
-
-
-@pytest.mark.parametrize("code", sorted(REQUIRED_ERROR_CODES))
-def test_error_message_accepts_each_required_code(code: str) -> None:
-    message = parse_server_message(
-        {
-            "type": "error",
-            "payload": {
-                "code": code,
-                "message": "示例错误",
-                "retryable": code in {"model_unavailable", "tool_timeout"},
-            },
-        }
-    )
-    assert isinstance(message, ErrorMessage)
-    assert message.payload.code is ErrorCode(code)
-    assert isinstance(message.payload.retryable, bool)
-
-
-def test_unknown_error_code_is_rejected() -> None:
-    with pytest.raises(ProtocolError) as exc_info:
-        parse_server_message(
-            {"type": "error", "payload": {"code": "bogus", "message": "x", "retryable": False}}
-        )
-    assert "code" in exc_info.value.message
 
 
 # ---------------------------------------------------------------------------

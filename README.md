@@ -44,6 +44,12 @@ tests/               跨端与端到端测试
 # 一条命令：同步 Python 依赖 → 后端可启动预检 → 端口检查 → 启动 Tauri
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1
 
+# 干净重装：清 .venv / node_modules / target 后重来
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Reset
+
+# 只起 sidecar（调后端/手工联调，Ctrl+C 结束）
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -NoGui
+
 # 无 GUI 冒烟：拉起 sidecar → /healthz → 杀进程 → 无残留 + 端口占用错误路径
 powershell -ExecutionPolicy Bypass -File scripts/smoke-sidecar.ps1
 
@@ -56,6 +62,7 @@ powershell -ExecutionPolicy Bypass -File scripts/e2e-chat.ps1
 powershell -ExecutionPolicy Bypass -File scripts/check-all.ps1 -WithE2E
 ```
 
+- 「本地可运行」的验收标准与未来打包占位见 [docs/可运行构建.md](docs/可运行构建.md)。
 - 前端：Tauri 2 + React 18 + TypeScript + Vite（`apps/desktop`）。
 - 后端：Python 3.11 + FastAPI sidecar（`services/core`），开发期由 Tauri/Rust 侧拉起并守护；
   端口默认 `127.0.0.1:8787`，配置见 `apps/desktop/src-tauri/sidecar.config.json`。

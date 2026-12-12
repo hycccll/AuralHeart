@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Protocol
 from config.settings import SettingsError, SettingsService
 from emotion.feeling import FeelingsParser
 from memory.db import utc_now_iso
+from memory.retrieval import DEFAULT_INTENT, MemoryRetriever
 from memory.store import MemoryRecord, new_memory_id
 from memory.writeback import MemoryWriteback
 from protocol import (
@@ -74,11 +75,14 @@ class ChatRuntime:
         *,
         provider_factory: ProviderFactory | None = None,
         writeback: MemoryWriteback | None = None,
+        retriever: MemoryRetriever | None = None,
     ) -> None:
         self.settings = settings
         self._provider_factory = provider_factory
         #: T4-7 异步写回队列；None 表示本轮不落记忆（测试/纯聊天场景）。
         self.writeback = writeback
+        #: T4-4 检索桩；None 表示不做 L3 检索注入（测试/纯聊天场景）。
+        self.retriever = retriever
 
     def create_provider(self) -> StreamingProvider:
         """按当前设置创建 provider（设置缺失抛 ``SettingsError``）。"""
@@ -103,7 +107,7 @@ async def stream_turn(
     try:
         provider = runtime.create_provider()
         # T3-3 之前先用最小消息列表（L1/L4/L3 由上下文装配器接入）。
-        messages: list[dict[str, object]] = [{"role": "user", "content": text}]
+        messages = _build_messages(session, text, runtime)
         async for chunk in provider.stream(messages):
             if chunk.finish_reason:
                 finish_reason = chunk.finish_reason
@@ -156,6 +160,33 @@ async def stream_turn(
             await provider.aclose()
         # cancel 路径由 handle_chat_cancel 回 error(cancelled)，这里只清理回合。
         session.discard_turn(turn.turn_id)
+
+
+def _build_messages(
+    session: ClientSession, user_text: str, runtime: ChatRuntime
+) -> list[dict[str, object]]:
+    """最小消息列表：本轮输入 +（可选）检索到的一条记忆作为 system 前缀。
+
+    T3-3 的五层装配会替换这里；P0 先注入 ≤1 条，注入去重/压制/上限由 T3-4 补。
+    检索失败不影响回复（设计 §11）。
+    """
+    messages: list[dict[str, object]] = [{"role": "user", "content": user_text}]
+    retriever = runtime.retriever
+    session_id = session.character_id
+    if retriever is None or not session_id:
+        return messages
+    try:
+        candidates = retriever.retrieve(user_text, session_id, intent=DEFAULT_INTENT, k=1)
+    except Exception:
+        logger.exception("记忆检索失败，跳过 L3 注入（不影响回复）")
+        return messages
+    if candidates:
+        messages.insert(
+            0,
+            {"role": "system", "content": f"（可参考的记忆）{candidates[0].content}"},
+        )
+        logger.info("注入记忆 1 条（最小 L3）")
+    return messages
 
 
 def _submit_turn_memory(session: ClientSession, user_text: str, runtime: ChatRuntime) -> None:

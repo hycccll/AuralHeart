@@ -29,6 +29,7 @@ from app import __version__
 from app.cors import add_cors
 from config.settings import SettingsError, SettingsService
 from memory.db import Database, default_db_path
+from memory.retrieval import MemoryRetriever
 from memory.store import MemoryStore
 from memory.writeback import MemoryWriteback
 from session.chat import ChatRuntime
@@ -95,8 +96,13 @@ def create_app(
     if chat_runtime is not None:
         runtime = chat_runtime
     else:
-        writeback = MemoryWriteback(MemoryStore(Database(default_db_path())))
-        runtime = ChatRuntime(settings, writeback=writeback)
+        store = MemoryStore(Database(default_db_path()))
+        writeback = MemoryWriteback(store)
+        runtime = ChatRuntime(
+            settings,
+            writeback=writeback,
+            retriever=MemoryRetriever(store),
+        )
     app.state.chat_runtime = runtime
 
     endpoint = WebSocketEndpoint(ws_registry, ws_config, runtime)

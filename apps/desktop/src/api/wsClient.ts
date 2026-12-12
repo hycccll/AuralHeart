@@ -32,9 +32,26 @@ import {
 
 // 对外导出面与拆分前一致（调用方 import 路径不变）。
 export { computeReconnectDelay, DEFAULT_RECONNECT_POLICY } from "./ws/connection";
-export type * from "./ws/connection";
+export type {
+  ChatWsClientOptions,
+  ReconnectPolicy,
+  WsPhase,
+  WsSocketFactory,
+  WsSocketLike,
+} from "./ws/connection";
 export { describeWsError, WsNotConnectedError } from "./ws/messages";
-export type * from "./ws/messages";
+export type {
+  ChatWsHandlers,
+  WsCloseEvent,
+  WsDeltaEvent,
+  WsDoneEvent,
+  WsErrorCode,
+  WsErrorEvent,
+  WsErrorSeverity,
+  WsInterruptedEvent,
+  WsOpenEvent,
+  WsToolStatusEvent,
+} from "./ws/messages";
 
 /** 单连接 WS 客户端；构造后需显式 `connect()`，`turnId` 以首个 `onDelta` 为准。 */
 export class ChatWsClient {

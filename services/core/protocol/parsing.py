@@ -12,7 +12,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from protocol.messages import (
+from protocol import (
     ALL_MESSAGE_TYPES,
     CLIENT_MESSAGE_TYPES,
     MESSAGE_DIRECTIONS,

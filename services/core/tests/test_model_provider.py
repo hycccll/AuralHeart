@@ -41,7 +41,7 @@ from providers.model import (
     redact_secret,
 )
 
-TEST_KEY = "sk-test-not-a-real-key"
+TEST_KEY = "dummy-key"  # 纯假值：仅用于断言脱敏，不是任何真实密钥
 
 
 def _sse(events: Sequence[dict[str, Any] | str]) -> list[str]:
@@ -74,8 +74,9 @@ def _fake_upstream(
     chunks: Sequence[str],
     *,
     reject_tools: bool = False,
+    reject_status: int = 400,
 ) -> Starlette:
-    """进程内 SSE 假 upstream：默认 200 流式；``reject_tools`` 时带工具就 400。"""
+    """进程内 SSE 假 upstream：默认 200 流式；``reject_tools`` 时带工具就报错。"""
 
     async def endpoint(request: Request) -> Response:
         body = await request.json()
@@ -84,7 +85,7 @@ def _fake_upstream(
         if reject_tools and "tools" in body:
             return JSONResponse(
                 {"error": {"message": "tools are not supported by this model"}},
-                status_code=400,
+                status_code=reject_status,
             )
 
         async def generate() -> AsyncIterator[str]:
@@ -166,7 +167,7 @@ def test_stream_omits_authorization_header_without_api_key() -> None:
     """空 key 是主验收路径：本地 http 地址 + 无 Authorization 头也能流式回复。"""
     captured = _Captured()
     provider = ModelProvider(
-        _config(base_url="http://127.0.0.1:47831/v1", api_key=""),
+        _config(base_url="http://127.0.0.1:8080/v1", api_key=""),
         transport=_transport(_fake_upstream(captured, _sse([_delta(content="好")]))),
     )
 
@@ -262,6 +263,26 @@ def test_tools_unsupported_falls_back_to_plain_text() -> None:
     received = asyncio.run(_collect(provider, tools=[{"type": "function"}]))
 
     assert "".join(chunk.text for chunk in received) == "纯文本也能聊"
+    assert provider.last_degraded is True
+    assert len(captured.bodies) == 2
+    assert "tools" in captured.bodies[0]
+    assert "tools" not in captured.bodies[1]
+
+
+def test_http_404_rejecting_tools_is_classified_as_tools_unsupported() -> None:
+    """上游用 404 拒绝工具时不能误报成「模型名不存在」，必须走纯文本降级。"""
+    captured = _Captured()
+    app = _fake_upstream(
+        captured,
+        _sse([_delta(content="纯文本降级")]),
+        reject_tools=True,
+        reject_status=404,
+    )
+    provider = ModelProvider(_config(), transport=_transport(app))
+
+    received = asyncio.run(_collect(provider, tools=[{"type": "function"}]))
+
+    assert "".join(chunk.text for chunk in received) == "纯文本降级"
     assert provider.last_degraded is True
     assert len(captured.bodies) == 2
     assert "tools" in captured.bodies[0]
@@ -384,21 +405,21 @@ def test_redact_secret_keeps_empty_secret() -> None:
 
 def test_base_url_join_handles_v1_and_full_suffix() -> None:
     assert (
-        _config(base_url="http://127.0.0.1:47831/v1").completions_url()
-        == "http://127.0.0.1:47831/v1/chat/completions"
+        _config(base_url="http://127.0.0.1:8080/v1").completions_url()
+        == "http://127.0.0.1:8080/v1/chat/completions"
     )
     assert (
-        _config(base_url="http://127.0.0.1:47831").completions_url()
-        == "http://127.0.0.1:47831/chat/completions"
+        _config(base_url="http://127.0.0.1:8080").completions_url()
+        == "http://127.0.0.1:8080/chat/completions"
     )
-    full = "http://127.0.0.1:47831/v1/chat/completions"
+    full = "http://127.0.0.1:8080/v1/chat/completions"
     assert _config(base_url=full).completions_url() == full
 
 
 def test_config_from_mapping_reads_settings_and_allows_empty_key() -> None:
     config = ModelConfig.from_mapping(
         {
-            "base_url": "http://127.0.0.1:47831/v1",
+            "base_url": "http://127.0.0.1:8080/v1",
             "model": "local-model",
             "api_key": "",
             "tools_enabled": "on",
@@ -407,7 +428,7 @@ def test_config_from_mapping_reads_settings_and_allows_empty_key() -> None:
         }
     )
 
-    assert config.base_url == "http://127.0.0.1:47831/v1"
+    assert config.base_url == "http://127.0.0.1:8080/v1"
     assert config.model == "local-model"
     assert config.api_key == ""
     assert config.tools_enabled is True

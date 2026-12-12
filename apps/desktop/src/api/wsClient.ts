@@ -1,9 +1,4 @@
-/**
- * core 的 WebSocket 客户端（T1-3；T-S2 拆分后保留为对外入口）。
- *
- * 连接面/退避见 `./ws/connection.ts`，帧编解码与分发见 `./ws/messages.ts`；
- * 本文件只保留 `ChatWsClient` 类与对外导出，导出名与拆分前一致。
- */
+/** core 的 WebSocket 客户端对外入口（T1-3；T-S2 拆分）：类与导出名不变，连接见 `./ws/connection.ts`、帧与分发见 `./ws/messages.ts`。 */
 import { sessionWsUrl } from "./client";
 import { sendMessage, type ClientMessageType, type ClientPayloadOfType } from "./protocol";
 import {
@@ -17,14 +12,13 @@ import {
   type WsSocketFactory,
   type WsSocketLike,
 } from "./ws/connection";
+import { describeWsError, WsNotConnectedError } from "./ws/errors";
 import {
   decodeFrame,
-  describeWsError,
   dispatchServerMessage,
   encodePong,
   errorText,
   interruptTurns,
-  WsNotConnectedError,
   type ChatWsHandlers,
   type DispatchSink,
   type TurnState,
@@ -39,21 +33,18 @@ export type {
   WsSocketFactory,
   WsSocketLike,
 } from "./ws/connection";
-export { describeWsError, WsNotConnectedError } from "./ws/messages";
+export { describeWsError, WsNotConnectedError } from "./ws/errors";
+export type { WsErrorCode, WsErrorEvent, WsErrorSeverity } from "./ws/errors";
 export type {
   ChatWsHandlers,
   WsCloseEvent,
   WsDeltaEvent,
   WsDoneEvent,
-  WsErrorCode,
-  WsErrorEvent,
-  WsErrorSeverity,
   WsInterruptedEvent,
   WsOpenEvent,
   WsToolStatusEvent,
 } from "./ws/messages";
 
-/** 单连接 WS 客户端；构造后需显式 `connect()`，`turnId` 以首个 `onDelta` 为准。 */
 export class ChatWsClient {
   private readonly url: string;
   private readonly characterId: string;
@@ -68,7 +59,6 @@ export class ChatWsClient {
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private manualClose = false;
-  /** 按 turnId 累积的文本；`cancelled` 后不再追加。 */
   private readonly turns = new Map<string, TurnState>();
 
   private get sink(): DispatchSink {
@@ -99,7 +89,6 @@ export class ChatWsClient {
     return this.phaseValue === "open" && this.socket !== null;
   }
 
-  /** 建立连接；已连接/连接中时幂等。手动关闭后再次调用可重新连接。 */
   connect(): void {
     if (this.phaseValue === "open" || this.phaseValue === "connecting") {
       return;
@@ -110,7 +99,6 @@ export class ChatWsClient {
     this.openSocket();
   }
 
-  /** 主动关闭：不触发重连，并把进行中的 turn 以 `reason: "closed"` 上报。 */
   close(code = 1000, reason = "client closed"): void {
     if (this.phaseValue === "closed") {
       return;
@@ -124,7 +112,6 @@ export class ChatWsClient {
     interruptTurns(this.sink, "closed", code);
 
     if (socket !== null) {
-      // 先摘回调，避免 close 事件再走一次 _handleClose 导致重复 onClose/重连。
       socket.onopen = null;
       socket.onmessage = null;
       socket.onclose = null;
@@ -139,7 +126,6 @@ export class ChatWsClient {
     this.handlers.onClose?.({ code, reason, manual: true, willReconnect: false });
   }
 
-  /** 发送任意 C→S 协议消息；未连接时抛 `WsNotConnectedError`。 */
   send<T extends ClientMessageType>(type: T, payload: ClientPayloadOfType<T>): void {
     const socket = this.socket;
     if (this.phaseValue !== "open" || socket === null || socket.readyState !== WS_OPEN) {
@@ -148,7 +134,6 @@ export class ChatWsClient {
     socket.send(JSON.stringify(sendMessage(type, payload)));
   }
 
-  /** 发送聊天文本；滚动 `turnId` 以首个 `onDelta` 为准。 */
   sendChat(text: string, attachments?: Record<string, unknown>[] | null): void {
     const payload: ClientPayloadOfType<"chat.send"> = { text };
     if (attachments !== undefined) {
@@ -157,10 +142,7 @@ export class ChatWsClient {
     this.send("chat.send", payload);
   }
 
-  /**
-   * 取消某回合：先本地标记（立即停止累积），再发 `chat.cancel`。
-   * 即使发送失败，本地也不会再追加该 turn 的 delta。
-   */
+  /** 先本地标记再发 chat.cancel；发送失败也不再追加该 turn。 */
   cancel(turnId: string): void {
     const turn = this.turns.get(turnId) ?? { text: "", cancelled: false };
     turn.cancelled = true;
@@ -168,19 +150,13 @@ export class ChatWsClient {
     this.send("chat.cancel", { turnId });
   }
 
-  /** 播放完一个表现层动作后回执（§8 `action.done`）。 */
   actionDone(actionId: string): void {
     this.send("action.done", { actionId });
   }
 
-  /** 当前累积文本；已结束时返回 undefined。供 UI 重连/取消后取已显示内容。 */
   getTurnText(turnId: string): string | undefined {
     return this.turns.get(turnId)?.text;
   }
-
-  // ------------------------------------------------------------------
-  // 连接生命周期
-  // ------------------------------------------------------------------
 
   private openSocket(): void {
     this.clearReconnectTimer();
@@ -202,7 +178,6 @@ export class ChatWsClient {
     socket.onopen = () => this.handleOpen(socket);
     socket.onmessage = (event) => this.handleFrame(socket, event.data);
     socket.onclose = (event) => this.handleClose(socket, event);
-    // 浏览器 onerror 之后必有 onclose，统一在 handleClose 里重连，避免重复上报。
   }
 
   private handleOpen(socket: WsSocketLike): void {
@@ -214,7 +189,6 @@ export class ChatWsClient {
     this.phaseValue = "open";
 
     try {
-      // 每次（重）连成功都重发握手；服务端同一连接重复 open 幂等。
       this.send("session.open", {
         characterId: this.characterId,
         contextWindowTokens: this.contextWindowTokens,

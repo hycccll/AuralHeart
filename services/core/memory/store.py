@@ -144,6 +144,12 @@ class MemoryStore:
 
     def search(self, query: str, session_id: str, k: int = 5) -> list[MemoryRecord]:
         """按关键词/字符重叠做简易相似度召回（同一 session 内，score > 0）。"""
+        return [record for record, _score_value in self.search_scored(query, session_id, k)]
+
+    def search_scored(
+        self, query: str, session_id: str, k: int = 5
+    ) -> list[tuple[MemoryRecord, float]]:
+        """同 :meth:`search`，但把相似度分数一并返回（T4-4 的 Candidate 需要）。"""
         normalized = query.strip().lower()
         if not normalized or k <= 0:
             return []
@@ -155,14 +161,14 @@ class MemoryStore:
         finally:
             connection.close()
 
-        scored: list[tuple[float, MemoryRecord]] = []
+        scored: list[tuple[MemoryRecord, float]] = []
         for row in rows:
             record = _row_to_record(row)
-            score = _score(normalized, record.content)
+            score = score_text(normalized, record.content)
             if score > 0:
-                scored.append((score, record))
-        scored.sort(key=lambda item: (item[0], item[1].created_at), reverse=True)
-        return [record for _score_value, record in scored[:k]]
+                scored.append((record, score))
+        scored.sort(key=lambda item: (item[1], item[0].created_at), reverse=True)
+        return scored[:k]
 
 
 def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
@@ -177,7 +183,7 @@ def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
     )
 
 
-def _score(query: str, content: str) -> float:
+def score_text(query: str, content: str) -> float:
     """简易相似度：查询字符覆盖率 + 整句命中加权（够 Demo 召回一条）。"""
     haystack = content.lower()
     chars = {char for char in query if not char.isspace()}

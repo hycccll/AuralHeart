@@ -1,0 +1,93 @@
+"""WS 聊天流式与取消测试：chat.send 回显帧序列、自动 traceId、cancel 中断与未知回合。
+
+运行（在 services/core 下）::
+
+    uv run pytest -q tests/test_ws_streaming.py
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from tests.support_ws import (
+    drain_chat,
+    expect_error,
+    make_app,
+    open_session,
+    plain_app,
+    start_chat,
+)
+
+
+def test_session_open_then_chat_send_streams_echo(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    text = "今天有点累，陪我说说话。"
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        open_session(ws)
+        start_chat(ws, text, trace_id="trace-turn-1")
+        deltas, done = drain_chat(ws, "trace-turn-1")
+
+    assert 2 <= len(deltas) <= 3
+    assert "".join(delta["text"] for delta in deltas) == text
+    assert {delta["turnId"] for delta in deltas} == {done["turnId"]}
+    assert done["messageId"]
+    assert done["toolCalls"] == []
+
+
+def test_message_without_trace_id_gets_generated_trace_id(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        open_session(ws)
+        ws.send_json({"type": "chat.send", "payload": {"text": "自动 trace"}})
+        deltas, done = drain_chat(ws)
+        assert all(delta["turnId"] for delta in deltas)
+        assert done["turnId"]
+
+
+def test_chat_cancel_interrupts_stream(tmp_path: Path) -> None:
+    app = make_app(tmp_path, chat_chunk_delay=0.2)
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        open_session(ws)
+        start_chat(ws, "取消这一轮流式回显", trace_id="trace-cancel-turn")
+
+        first = ws.receive_json()
+        assert first["type"] == "chat.delta"
+        assert first["traceId"] == "trace-cancel-turn"
+        turn_id = first["payload"]["turnId"]
+
+        ws.send_json(
+            {
+                "type": "chat.cancel",
+                "payload": {"turnId": turn_id},
+                "traceId": "trace-cancel",
+            }
+        )
+        payload = expect_error(ws, "trace-cancel", "cancelled")
+        assert turn_id in payload["message"]
+
+        # 取消后不应再出现本回合的 delta/done；用 ping→pong 验证消息顺序。
+        ws.send_json({"type": "ping", "traceId": "trace-after-cancel"})
+        while True:
+            message = ws.receive_json()
+            assert message["type"] not in {"chat.delta", "chat.done"}, message
+            if message["type"] == "pong":
+                assert message["traceId"] == "trace-after-cancel"
+                break
+
+
+def test_chat_cancel_unknown_turn_returns_not_found() -> None:
+    app = plain_app()
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        open_session(ws)
+        ws.send_json(
+            {
+                "type": "chat.cancel",
+                "payload": {"turnId": "turn-missing"},
+                "traceId": "trace-missing-turn",
+            }
+        )
+        payload = expect_error(ws, "trace-missing-turn", "not_found")
+
+    assert "turn-missing" in payload["message"]

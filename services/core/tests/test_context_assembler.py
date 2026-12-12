@@ -106,7 +106,9 @@ def test_truncation_drops_oldest_history_and_keeps_current(tmp_path: Path) -> No
 
 
 def test_truncation_drops_l3_before_persona(tmp_path: Path) -> None:
-    assembler = ContextAssembler(_conversations(tmp_path), max_chars=60)
+    # 预算只够「人设 + 当轮输入」，L3 记忆块必须先被丢掉、人设保持完整。
+    budget = len(DEFAULT_PERSONA) + len("你好") + 2
+    assembler = ContextAssembler(_conversations(tmp_path), max_chars=budget)
 
     context = assembler.build("char-001", "你好", [_candidate("很长的记忆内容" * 20)])
 
@@ -124,6 +126,14 @@ def test_persona_is_truncated_as_last_resort(tmp_path: Path) -> None:
     assert context.truncated is True
     assert sum(len(str(message["content"])) for message in context.messages) <= 20
     assert context.messages[-1]["content"] == "你好"
+
+
+def test_default_persona_states_memory_capability() -> None:
+    """Demo 文案：人设必须写明会记住重要信息，且不得自述记不住。"""
+    assert "记住" in DEFAULT_PERSONA
+    assert "重复自我介绍" in DEFAULT_PERSONA
+    for negative in ("记不住", "忘记了", "不记得"):
+        assert negative not in DEFAULT_PERSONA
 
 
 def test_render_candidate_and_importance_labels() -> None:

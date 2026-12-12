@@ -1,23 +1,41 @@
-"""聆心 core 服务入口：FastAPI 应用（GET /healthz、WS /ws）。
+"""聆心 core 服务入口：FastAPI 应用（GET /healthz、HTTP /settings、WS /ws）。
 
-T1-2 起 ``WS /ws`` 由 ``session`` 包承载：连接 → ``session.open`` 握手 →
-按消息 ``type`` 分发到可注册 handler，含心跳、错误码与 envelope 级 traceId。
-业务链路（模型/记忆/意图）由 M2/M3/M4 的 handler 接入，本文件只做装配。
+- ``GET /healthz``：sidecar 探测（T1-5）。
+- ``GET /settings`` / ``PATCH /settings``：T7-2a 设置最小读写。§8 只定义了 C→S 的
+  ``settings.get`` / ``settings.patch``、没有 S→C 成功响应（见
+  ``docs/协议消息说明.md`` §6-2），因此按该文档的备选方案走 HTTP 辅助接口完成
+  「请求→拿到数据」闭环；前端 F3 联调用 ``fetch`` 即可。
+- ``WS /ws``：T1-2 协议连接 → ``session.open`` 握手 → 按消息 ``type`` 分发，
+  含心跳、错误码与 envelope 级 traceId；``chat.send`` 目前仍是桩回显，T2-6 接
+  ModelProvider。
+
+设置存 ``data/auralheart.db``（``AURALHEART_DATA_DIR`` 可覆盖），启动首次访问
+自动建表；每次读取都查库，所以「保存后立即生效」（T2-6 的 chat.send 会通过
+``app.state.settings_service.model_config()`` 取最新配置）。
 """
 
 from __future__ import annotations
 
 import logging
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, WebSocket
+from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.cors import add_cors
+from config.settings import SettingsError, SettingsService
+from memory.db import Database, default_db_path
 from session.handlers import build_default_registry
 from session.registry import HandlerRegistry
 from session.ws import ServerConfig, WebSocketEndpoint
+
+logger = logging.getLogger(__name__)
+
+_STORAGE_ERROR_TEXT = "设置读写失败，请稍后重试"
 
 
 def _configure_default_logging() -> None:
@@ -44,8 +62,9 @@ def create_app(
     *,
     config: ServerConfig | None = None,
     registry: HandlerRegistry | None = None,
+    settings_service: SettingsService | None = None,
 ) -> FastAPI:
-    """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表）。"""
+    """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表/设置服务）。"""
     app = FastAPI(title="聆心 Core", version=__version__, lifespan=lifespan)
 
     # T1-5：webview（vite/tauri origin）跨源访问 /healthz 等需要 CORS 头，
@@ -59,10 +78,48 @@ def create_app(
     app.state.ws_config = ws_config
     app.state.handler_registry = ws_registry
 
+    # 设置服务：注入优先（测试/联调），否则用默认数据目录（首次读写才建库）。
+    settings = (
+        settings_service
+        if settings_service is not None
+        else SettingsService(Database(default_db_path()))
+    )
+    app.state.settings_service = settings
+
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         """健康检查：返回服务状态与包版本。"""
         return {"status": "ok", "version": __version__}
+
+    @app.get("/settings")
+    def get_settings() -> Any:
+        """读取设置快照：**不返回 api_key 明文**，只给 has_api_key。"""
+        try:
+            return settings.snapshot().to_payload()
+        except (sqlite3.Error, OSError):
+            # 只留异常栈，不把存储内容/设置值写日志（可能含密钥）。
+            logger.exception("读取设置失败")
+            return JSONResponse(
+                status_code=500,
+                content={"code": "storage_error", "message": _STORAGE_ERROR_TEXT},
+            )
+
+    @app.patch("/settings")
+    def patch_settings(values: dict[str, Any] | None = None) -> Any:
+        """部分更新设置并立即生效；非法值回 invalid_settings，存储失败回 storage_error。"""
+        try:
+            return settings.patch(values or {}).to_payload()
+        except SettingsError as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"code": "invalid_settings", "message": str(exc)},
+            )
+        except (sqlite3.Error, OSError):
+            logger.exception("写入设置失败")
+            return JSONResponse(
+                status_code=500,
+                content={"code": "storage_error", "message": _STORAGE_ERROR_TEXT},
+            )
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:

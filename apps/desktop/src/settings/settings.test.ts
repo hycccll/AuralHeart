@@ -15,7 +15,7 @@ import {
 
 const VALID: ModelSettings = {
   base_url: "https://api.example.com/v1",
-  api_key: "sk-test-not-real",
+  api_key: "dummy-key",
   model: "demo-model",
   tool_calling: true,
 };

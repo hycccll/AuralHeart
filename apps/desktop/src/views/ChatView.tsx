@@ -1,0 +1,234 @@
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+
+import type { WsPhase } from "../api/wsClient";
+import {
+  cancelCurrentTurn,
+  connectChat,
+  retryLastMessage,
+  sendChatMessage,
+} from "../chat/chatRuntime";
+import { StatusBadge, type BadgeTone } from "../components/StatusBadge";
+import { useChatStore, type ChatMessage } from "../store/chatStore";
+
+const PHASE_TEXT: Record<WsPhase, string> = {
+  idle: "未连接",
+  connecting: "连接中…",
+  open: "已连接",
+  reconnecting: "重连中…",
+  closed: "已断开",
+};
+
+const PHASE_TONE: Record<WsPhase, BadgeTone> = {
+  idle: "neutral",
+  connecting: "warn",
+  open: "ok",
+  reconnecting: "warn",
+  closed: "error",
+};
+
+const MESSAGE_STATUS_TEXT: Partial<Record<ChatMessage["status"], string>> = {
+  cancelled: "已取消",
+  interrupted: "连接中断",
+  error: "本轮失败",
+};
+
+function MessageBubble({ message }: { message: ChatMessage }) {
+  const isUser = message.role === "user";
+  const statusText = MESSAGE_STATUS_TEXT[message.status];
+  return (
+    <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+      <div
+        className={`max-w-[85%] rounded-2xl border px-4 py-2.5 text-sm leading-relaxed ${
+          isUser
+            ? "border-glow-400/30 bg-glow-400/10 text-slate-100"
+            : "border-night-700 bg-night-900/80 text-slate-200"
+        }`}
+      >
+        {message.text.length > 0 ? (
+          <p className="whitespace-pre-wrap break-words">
+            {message.text}
+            {message.status === "streaming" ? (
+              <span className="ml-0.5 animate-pulse text-glow-300">▍</span>
+            ) : null}
+          </p>
+        ) : message.status === "streaming" ? (
+          <p className="text-slate-500">正在思考…</p>
+        ) : (
+          <p className="text-slate-500">（空回复）</p>
+        )}
+        {statusText ? (
+          <p
+            className={`mt-1 text-[11px] ${
+              message.status === "error" ? "text-rose-300" : "text-slate-500"
+            }`}
+          >
+            {statusText}
+            {message.status === "error" && message.errorLabel ? `：${message.errorLabel}` : ""}
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** 聊天主界面（F2 / T2-5）：消息列表、流式渲染、停止、重试与连接状态。 */
+export default function ChatView() {
+  const messages = useChatStore((state) => state.messages);
+  const phase = useChatStore((state) => state.phase);
+  const streaming = useChatStore((state) => state.streaming);
+  const error = useChatStore((state) => state.error);
+  const notice = useChatStore((state) => state.notice);
+  const lastTurnFailed = useChatStore((state) => state.lastTurnFailed);
+  const clearError = useChatStore((state) => state.clearError);
+
+  const [draft, setDraft] = useState("");
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  // 新消息/流式增量时贴底滚动。
+  useEffect(() => {
+    const list = listRef.current;
+    if (list) {
+      list.scrollTop = list.scrollHeight;
+    }
+  }, [messages, streaming]);
+
+  function handleSend(): void {
+    const text = draft.trim();
+    if (text.length === 0) {
+      return;
+    }
+    sendChatMessage(text);
+    setDraft("");
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    handleSend();
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    // 输入法组合中的 Enter 不发送。
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      handleSend();
+    }
+  }
+
+  const canRetry = lastTurnFailed && !streaming && messages.length > 0;
+
+  return (
+    <main className="mx-auto flex h-full w-full max-w-3xl flex-col px-6 py-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-night-700 pb-3">
+        <div className="flex items-center gap-3">
+          <span className="text-xl tracking-[0.2em] text-glow-300">聆心</span>
+          <StatusBadge tone={PHASE_TONE[phase]}>{PHASE_TEXT[phase]}</StatusBadge>
+        </div>
+        <div className="flex items-center gap-2 text-[11px] text-slate-500">
+          {phase === "reconnecting" ? <span>连接断开，正在自动重连…</span> : null}
+          {phase === "closed" || phase === "idle" ? (
+            <button
+              type="button"
+              onClick={() => connectChat()}
+              className="rounded border border-night-700 px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+            >
+              重新连接
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      <div
+        ref={listRef}
+        className="flex-1 space-y-3 overflow-y-auto py-4"
+        role="log"
+        aria-label="对话记录"
+        aria-live="polite"
+      >
+        {messages.length === 0 ? (
+          <div className="mx-auto max-w-md space-y-2 py-10 text-center text-sm text-slate-500">
+            <p>她还没完全醒来，但已经在听你说话了。</p>
+            <p className="text-[11px] text-slate-600">
+              当前接通的是后端 T1-2 的回显桩；接上真实模型后会返回真实回复。
+            </p>
+          </div>
+        ) : (
+          messages.map((message) => <MessageBubble key={message.id} message={message} />)
+        )}
+      </div>
+
+      {notice ? <p className="pb-2 text-[11px] text-amber-300">{notice}</p> : null}
+
+      {error ? (
+        <div
+          role="alert"
+          className="mb-2 flex items-start justify-between gap-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
+        >
+          <div className="space-y-0.5">
+            <p className="font-medium">
+              {error.label}
+              <span className="ml-2 text-[10px] text-rose-300/70">code: {error.code}</span>
+            </p>
+            <p className="text-[11px] text-rose-200/80">{error.message}</p>
+            {error.retryable ? (
+              <p className="text-[11px] text-rose-200/70">该错误可重试：点「重试上一条」。</p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            onClick={() => clearError()}
+            aria-label="关闭错误提示"
+            className="rounded px-1.5 py-0.5 text-rose-200/70 transition hover:bg-rose-500/20 hover:text-rose-100"
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+
+      <form className="space-y-2 border-t border-night-700 pt-3" onSubmit={handleSubmit}>
+        <textarea
+          id="chat-input"
+          name="message"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={handleKeyDown}
+          rows={2}
+          placeholder="对聆心说点什么…（Enter 发送，Shift+Enter 换行）"
+          className="w-full resize-none rounded-xl border border-night-700 bg-night-950/80 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-glow-400/70 focus:outline-none focus:ring-1 focus:ring-glow-400/40"
+        />
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-[11px] text-slate-600">
+            {phase === "open" ? "连接正常" : `${PHASE_TEXT[phase]}；未连接时发送会给出可读错误`}
+          </p>
+          <div className="flex items-center gap-2">
+            {canRetry ? (
+              <button
+                type="button"
+                onClick={() => retryLastMessage()}
+                className="rounded-full border border-night-700 px-4 py-1.5 text-xs text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+              >
+                重试上一条
+              </button>
+            ) : null}
+            {streaming ? (
+              <button
+                type="button"
+                onClick={() => cancelCurrentTurn()}
+                className="rounded-full border border-rose-500/40 bg-rose-500/10 px-5 py-1.5 text-xs text-rose-200 transition hover:bg-rose-500/20"
+              >
+                停止
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={draft.trim().length === 0}
+                className="rounded-full bg-glow-400/15 px-5 py-1.5 text-xs text-glow-300 ring-1 ring-inset ring-glow-400/40 transition hover:bg-glow-400/25 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                发送
+              </button>
+            )}
+          </div>
+        </div>
+      </form>
+    </main>
+  );
+}

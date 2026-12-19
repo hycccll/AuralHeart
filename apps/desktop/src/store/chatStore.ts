@@ -1,28 +1,22 @@
 /**
- * 聊天 store 组合入口（F2 / T2-5，T-S1 从单文件拆出）。
+ * 聊天 store（多条输入 + 多气泡）。
  *
- * 拆分口径：状态定义在 `./chat/types.ts`，派生/格式化在 `./chat/selectors.ts`；
- * 本文件只保留初始状态、消息工厂与 actions。对外 API（`useChatStore`、动作名、
- * 状态字段、`describeToolActivity` 等导出）与拆分前一致。
- *
- * 设计约束（未变）：
- * - `chat.send` 没有 ack，`turnId` 只能从首个 `chat.delta` 得知，因此先插入一条
- *   `status: "streaming"` 的助手占位消息，拿到 turnId 后回填；
- * - 单连接单会话，同一时刻只允许一个进行中的回合；
- * - 取消是“本地先停 + 协议通知”，服务端的 `error(cancelled)` 只作为非致命提示。
+ * - 用户消息在生成中也能发送；同一时刻仍只有一个回合在生成（服务端按连接串行）；
+ * - `chat.accepted` 回填本批用户消息的 turnId / messageId；turn 不再靠首个 delta 才知道；
+ * - 一条 assistant 消息 = 一个气泡：delta 带 messageId/index，新 messageId 就新开气泡；
+ * - 收到 done 后如果还有排队未回的用户消息，streaming 保持 true，等下一批 accepted。
  */
 import { create } from "zustand";
 
-import { streamingIndex } from "./chat/selectors";
 import type {
   ChatDataState,
   ChatMessage,
   ChatMessageStatus,
   ChatRole,
   ChatState,
+  TurnFinishInfo,
 } from "./chat/types";
 
-// 对外保持拆分前的导出面：类型与 describeToolActivity 仍从 chatStore 可取。
 export { describeToolActivity } from "./chat/selectors";
 export type {
   BeginTurn,
@@ -33,6 +27,7 @@ export type {
   ChatState,
   RetryTurn,
   ToolActivity,
+  TurnFinishInfo,
 } from "./chat/types";
 
 const INITIAL: ChatDataState = {
@@ -54,7 +49,7 @@ function now(): number {
   return Date.now();
 }
 
-function newMessage(
+function baseMessage(
   id: string,
   role: ChatRole,
   text: string,
@@ -68,11 +63,17 @@ function newMessage(
     createdAt: now(),
     turnId: null,
     messageId: null,
+    bubbleIndex: null,
     toolCalls: [],
     finishReason: null,
     errorCode: null,
     errorLabel: null,
   };
+}
+
+/** 还有没被任何 accepted 认领的用户消息 → 服务端还会再来一轮。 */
+function hasPendingUserMessages(messages: ChatMessage[]): boolean {
+  return messages.some((message) => message.role === "user" && message.turnId === null);
 }
 
 export const useChatStore = create<ChatState>()((set, get) => ({
@@ -82,27 +83,24 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   beginTurn: (text) => {
     const trimmed = text.trim();
-    const state = get();
-    if (trimmed.length === 0 || state.streaming) {
+    if (trimmed.length === 0) {
       return null;
     }
+    const state = get();
     const counter = state.counter + 1;
-    const user = newMessage(`u-${counter}`, "user", trimmed, "done");
-    const assistant = newMessage(`a-${counter}`, "assistant", "", "streaming");
+    const user = baseMessage(`u-${counter}`, "user", trimmed, "done");
+    const hasActiveTurn = state.activeTurnId !== null || state.awaitingFirstDelta;
     set({
-      messages: [...state.messages, user, assistant],
+      messages: [...state.messages, user],
       counter,
       streaming: true,
-      activeTurnId: null,
-      awaitingFirstDelta: true,
-      cancelRequested: false,
+      awaitingFirstDelta: hasActiveTurn ? state.awaitingFirstDelta : true,
       error: null,
       notice: null,
       lastUserText: trimmed,
       lastTurnFailed: false,
-      toolActivity: null,
     });
-    return { assistantId: assistant.id };
+    return { userId: user.id };
   },
 
   retryBegin: () => {
@@ -110,21 +108,23 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     if (state.streaming || state.lastUserText === null) {
       return null;
     }
-    // 去掉尾部失败/取消/中断的助手消息（保留最后一条用户消息），再插一条新占位。
     const messages = [...state.messages];
-    while (messages.length > 0) {
-      const tail = messages[messages.length - 1];
-      if (tail.role === "assistant" && tail.status !== "done") {
-        messages.pop();
-        continue;
-      }
-      break;
+    // 去掉尾部失败/取消/中断的助手气泡；保留用户原话。
+    while (
+      messages.length > 0 &&
+      messages[messages.length - 1].role === "assistant" &&
+      messages[messages.length - 1].status !== "done"
+    ) {
+      messages.pop();
     }
-    const counter = state.counter + 1;
-    const assistant = newMessage(`a-${counter}`, "assistant", "", "streaming");
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      if (messages[index].role === "user") {
+        messages[index] = { ...messages[index], turnId: null };
+        break;
+      }
+    }
     set({
-      messages: [...messages, assistant],
-      counter,
+      messages,
       streaming: true,
       activeTurnId: null,
       awaitingFirstDelta: true,
@@ -134,42 +134,67 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       lastTurnFailed: false,
       toolActivity: null,
     });
-    return { assistantId: assistant.id, text: state.lastUserText };
+    return { text: state.lastUserText };
   },
 
-  attachTurn: (turnId) => {
+  attachTurn: (turnId, userMessageIds = []) => {
     const state = get();
-    if (state.activeTurnId === turnId) {
-      return;
-    }
-    const messages = state.messages.map((message) =>
-      message.role === "assistant" && message.status === "streaming" && message.turnId === null
-        ? { ...message, turnId }
-        : message,
-    );
-    set({ messages, activeTurnId: turnId, awaitingFirstDelta: false });
-  },
-
-  applyDelta: (turnId, chunk) => {
-    if (chunk.length === 0) {
-      return;
-    }
-    const state = get();
-    const index = streamingIndex(state.messages);
-    if (index < 0) {
-      return;
-    }
-    const messages = [...state.messages];
-    const current = messages[index];
-    messages[index] = {
-      ...current,
-      text: current.text + chunk,
-      turnId: current.turnId ?? turnId,
-    };
+    const remaining = [...userMessageIds];
+    const messages = state.messages.map((message) => {
+      if (message.role === "user" && message.turnId === null && remaining.length > 0) {
+        return { ...message, turnId, messageId: remaining.shift() ?? null };
+      }
+      return message;
+    });
     set({
       messages,
       activeTurnId: turnId,
       awaitingFirstDelta: false,
+      streaming: true,
+    });
+  },
+
+  applyDelta: (turnId, messageId, index, chunk) => {
+    if (chunk.length === 0) {
+      return;
+    }
+    const state = get();
+    const messages = [...state.messages];
+    const found = messages.findIndex(
+      (message) => message.role === "assistant" && message.messageId === messageId,
+    );
+    if (found >= 0) {
+      messages[found] = {
+        ...messages[found],
+        text: messages[found].text + chunk,
+        turnId,
+        bubbleIndex: index,
+        status: "streaming",
+      };
+    } else {
+      // 新气泡开始 → 同一 turn 里还在 streaming 的上一条气泡收尾。
+      for (let i = 0; i < messages.length; i += 1) {
+        const message = messages[i];
+        if (
+          message.role === "assistant" &&
+          message.turnId === turnId &&
+          message.status === "streaming"
+        ) {
+          messages[i] = { ...message, status: "done" };
+        }
+      }
+      messages.push({
+        ...baseMessage(`a-${messageId}`, "assistant", chunk, "streaming"),
+        turnId,
+        messageId,
+        bubbleIndex: index,
+      });
+    }
+    set({
+      messages,
+      activeTurnId: turnId,
+      awaitingFirstDelta: false,
+      streaming: true,
     });
   },
 
@@ -177,30 +202,45 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     set({ toolActivity: { turnId, tool, state } });
   },
 
-  finishTurn: (turnId, info) => {
+  finishTurn: (turnId, info: TurnFinishInfo) => {
     const state = get();
-    const index = streamingIndex(state.messages);
-    if (index < 0) {
-      // 已取消/已失败的回合可能仍收到 done：不覆盖本地最终状态。
-      set({ streaming: false, awaitingFirstDelta: false, activeTurnId: null, toolActivity: null });
-      return;
-    }
     const messages = [...state.messages];
-    messages[index] = {
-      ...messages[index],
-      status: "done",
-      turnId: messages[index].turnId ?? turnId,
-      messageId: info.messageId,
-      toolCalls: [...info.toolCalls],
-      finishReason: info.finishReason ?? null,
-      errorCode: null,
-      errorLabel: null,
-    };
+    let lastStreaming = -1;
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i];
+      if (message.role !== "assistant" || message.turnId !== turnId) {
+        continue;
+      }
+      if (message.status === "streaming") {
+        lastStreaming = i;
+        messages[i] = { ...message, status: "done", toolCalls: [...info.toolCalls] };
+      }
+    }
+    const hasBubble = messages.some(
+      (message) => message.role === "assistant" && message.turnId === turnId,
+    );
+    if (!hasBubble) {
+      // 空回复也保留一个空气泡（界面显示“模型没有返回正文”），和旧行为一致。
+      messages.push({
+        ...baseMessage(`a-${info.messageId}`, "assistant", "", "done"),
+        turnId,
+        messageId: info.messageId,
+        bubbleIndex: 0,
+        toolCalls: [...info.toolCalls],
+        finishReason: info.finishReason ?? null,
+      });
+    } else if (lastStreaming >= 0) {
+      messages[lastStreaming] = {
+        ...messages[lastStreaming],
+        finishReason: info.finishReason ?? null,
+      };
+    }
+    const pending = hasPendingUserMessages(messages);
     set({
       messages,
-      streaming: false,
+      streaming: pending,
       activeTurnId: null,
-      awaitingFirstDelta: false,
+      awaitingFirstDelta: pending,
       cancelRequested: false,
       error: null,
       notice:
@@ -214,18 +254,33 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   failCurrentTurn: (error) => {
     const state = get();
-    const index = streamingIndex(state.messages);
     const messages = [...state.messages];
-    if (index >= 0) {
-      messages[index] = {
-        ...messages[index],
-        status: "error",
+    let marked = false;
+    let counter = state.counter;
+    for (let i = 0; i < messages.length; i += 1) {
+      const message = messages[i];
+      if (message.role === "assistant" && message.status === "streaming") {
+        messages[i] = {
+          ...message,
+          status: "error",
+          errorCode: error.code,
+          errorLabel: error.label,
+        };
+        marked = true;
+      }
+    }
+    if (!marked && state.streaming) {
+      counter += 1;
+      messages.push({
+        ...baseMessage(`a-error-${counter}`, "assistant", "", "error"),
+        turnId: state.activeTurnId,
         errorCode: error.code,
         errorLabel: error.label,
-      };
+      });
     }
     set({
       messages,
+      counter,
       error,
       streaming: false,
       activeTurnId: null,
@@ -238,17 +293,20 @@ export const useChatStore = create<ChatState>()((set, get) => ({
 
   cancelCurrentTurn: () => {
     const state = get();
-    const index = streamingIndex(state.messages);
-    if (index < 0) {
+    if (!state.streaming && !state.awaitingFirstDelta) {
       return;
     }
-    const messages = [...state.messages];
-    messages[index] = { ...messages[index], status: "cancelled" };
+    const messages = state.messages.map((message) =>
+      message.role === "assistant" && message.status === "streaming"
+        ? { ...message, status: "cancelled" as const }
+        : message,
+    );
     set({
       messages,
       streaming: false,
       cancelRequested: true,
       awaitingFirstDelta: false,
+      activeTurnId: null,
       notice: "已取消本轮回复",
       lastTurnFailed: true,
       toolActivity: null,
@@ -256,17 +314,23 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   noteCancelled: () => {
-    // 服务端 error(cancelled)：可能是本地已取消回合的确认，不覆盖新一轮回合。
-    set({ cancelRequested: false, notice: "已取消本轮回复" });
+    set({
+      cancelRequested: false,
+      notice: "已取消本轮回复",
+      streaming: false,
+      activeTurnId: null,
+      awaitingFirstDelta: false,
+      toolActivity: null,
+    });
   },
 
   interruptCurrentTurn: () => {
     const state = get();
-    const index = streamingIndex(state.messages);
-    const messages = [...state.messages];
-    if (index >= 0) {
-      messages[index] = { ...messages[index], status: "interrupted" };
-    }
+    const messages = state.messages.map((message) =>
+      message.role === "assistant" && message.status === "streaming"
+        ? { ...message, status: "interrupted" as const }
+        : message,
+    );
     set({
       messages,
       streaming: false,

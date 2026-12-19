@@ -25,7 +25,7 @@ from protocol import (
     ErrorCode,
     SessionOpen,
 )
-from session.chat import stream_turn
+from session.chat_worker import enqueue_user_message
 from session.errors import SessionError
 from session.registry import HandlerRegistry, MessageContext
 
@@ -103,7 +103,7 @@ async def handle_session_open(ctx: MessageContext, message: BaseModel) -> None:
 
 
 async def handle_chat_send(ctx: MessageContext, message: BaseModel) -> None:
-    """``chat.send``：创建 turn 并在后台任务里跑真实模型流式回复。"""
+    """``chat.send``：进连接 inbox；静默窗口后由 worker 合成一批并生成回复。"""
     if not isinstance(message, ChatSend):
         raise SessionError(ErrorCode.INTERNAL_ERROR, "消息分发类型不一致")
     _require_open(ctx)
@@ -115,17 +115,8 @@ async def handle_chat_send(ctx: MessageContext, message: BaseModel) -> None:
             ErrorCode.INVALID_SETTINGS,
             "模型服务未初始化；请确认 sidecar 正常启动后重试",
         )
-    turn = session.new_turn(ctx.trace_id)
-    turn.task = session.start_task(
-        stream_turn(session, turn, message.payload.text, runtime),
-        trace_id=ctx.trace_id,
-    )
-    logger.info(
-        "chat.send 接受 connectionId=%s traceId=%s turnId=%s",
-        session.connection_id,
-        ctx.trace_id,
-        turn.turn_id,
-    )
+    enqueue_user_message(session, message.payload.text, ctx.trace_id, runtime)
+    logger.info("chat.send 入队 connectionId=%s traceId=%s", session.connection_id, ctx.trace_id)
 
 
 async def handle_chat_cancel(ctx: MessageContext, message: BaseModel) -> None:

@@ -49,6 +49,7 @@ def test_get_settings_defaults_and_never_exposes_api_key(tmp_path: Path) -> None
         "has_api_key": False,
         "context_window_tokens": 262144,
         "recent_turns": 8,
+        "reply_debounce_ms": 1200,
     }
     assert "api_key" not in response.json()
 

@@ -58,9 +58,12 @@ def test_cancel_interrupts_upstream_stream(tmp_path: Path) -> None:
     with app_for(runtime_) as client, client.websocket_connect("/ws") as ws:
         open_session(ws)
         send_chat(ws, "讲个很长很长的故事", trace_id="trace-cancel")
+        accepted = ws.receive_json()
+        assert accepted["type"] == "chat.accepted"
+        turn_id = accepted["payload"]["turnId"]
         first = ws.receive_json()
         assert first["type"] == "chat.delta"
-        turn_id = first["payload"]["turnId"]
+        assert first["payload"]["turnId"] == turn_id
 
         ws.send_json(
             {

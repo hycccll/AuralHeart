@@ -37,6 +37,7 @@ export { describeWsError, WsNotConnectedError } from "./ws/errors";
 export type { WsErrorCode, WsErrorEvent, WsErrorSeverity } from "./ws/errors";
 export type {
   ChatWsHandlers,
+  WsAcceptedEvent,
   WsCloseEvent,
   WsDeltaEvent,
   WsDoneEvent,
@@ -142,7 +143,12 @@ export class ChatWsClient {
   }
 
   cancel(turnId: string): void {
-    const turn = this.turns.get(turnId) ?? { text: "", cancelled: false };
+    const turn = this.turns.get(turnId) ?? {
+      text: "",
+      bubbleText: "",
+      messageId: null,
+      cancelled: false,
+    };
     turn.cancelled = true;
     this.turns.set(turnId, turn);
     this.send("chat.cancel", { turnId });

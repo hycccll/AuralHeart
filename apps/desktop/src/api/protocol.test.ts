@@ -10,6 +10,7 @@ import {
   parseOutgoing,
   sendMessage,
   type ChatCancelPayload,
+  type ChatAccepted,
   type ChatDelta,
   type ChatDeltaPayload,
   type ChatSend,
@@ -31,6 +32,8 @@ import {
  */
 function summarizeServerMessage(message: ServerMessage): string {
   switch (message.type) {
+    case "chat.accepted":
+      return `${message.payload.kind ?? "reply"}:${message.payload.userMessageIds.length}`;
     case "chat.delta": {
       expectTypeOf(message.payload).toEqualTypeOf<ChatDeltaPayload>();
       return message.payload.text;
@@ -58,7 +61,7 @@ describe("protocol 类型：按 type 收窄", () => {
   it("S→C 消息按 type 收窄到对应 payload", () => {
     const delta: ChatDelta = {
       type: "chat.delta",
-      payload: { turnId: "turn-1", text: "今天有点累，陪我说说话。" },
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "今天有点累，陪我说说话。" },
     };
     expect(summarizeServerMessage(delta)).toBe("今天有点累，陪我说说话。");
     expect(
@@ -67,6 +70,11 @@ describe("protocol 类型：按 type 收窄", () => {
         payload: { code: "cancelled", message: "已取消", retryable: false },
       }),
     ).toBe("cancelled");
+    const accepted: ChatAccepted = {
+      type: "chat.accepted",
+      payload: { turnId: "turn-1", userMessageIds: ["u1", "u2"] },
+    };
+    expect(summarizeServerMessage(accepted)).toBe("reply:2");
   });
 
   it("判别联合覆盖 schema 清单的全部消息（漏生成会编译失败）", () => {
@@ -79,12 +87,24 @@ describe("protocol 类型：按 type 收窄", () => {
   it("payload 与 type 绑定：缺字段/多字段/类型不符在编译期被拒绝", () => {
     // @ts-expect-error chat.send 的 payload 必填 text
     const missingText: ChatSendPayload = { attachments: null };
-    // @ts-expect-error chat.delta 的 payload 不接受协议未定字段（additionalProperties=false）
-    const extraField: ChatDeltaPayload = { turnId: "turn-1", text: "x", debug: true };
+    const extraField: ChatDeltaPayload = {
+      turnId: "turn-1",
+      messageId: "msg-1",
+      index: 0,
+      text: "x",
+      // @ts-expect-error chat.delta 的 payload 不接受协议未定字段（additionalProperties=false）
+      debug: true,
+    };
     // @ts-expect-error chat.cancel 的 turnId 必须是 string
     const wrongTurnId: ChatCancelPayload = { turnId: 1 };
     expect(missingText).toEqual({ attachments: null });
-    expect(extraField).toEqual({ turnId: "turn-1", text: "x", debug: true });
+    expect(extraField).toEqual({
+      turnId: "turn-1",
+      messageId: "msg-1",
+      index: 0,
+      text: "x",
+      debug: true,
+    });
     expect(wrongTurnId).toEqual({ turnId: 1 });
     // @ts-expect-error sendMessage 的载荷同样受 type 约束（缺少 text）
     sendMessage("chat.send", { attachments: null });
@@ -95,7 +115,7 @@ describe("parseIncoming / parseOutgoing：运行时契约行为", () => {
   it("合法消息解析成功并保留判别字段", () => {
     const result = parseIncoming({
       type: "chat.delta",
-      payload: { turnId: "turn-1", text: "在的" },
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "在的" },
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -119,7 +139,10 @@ describe("parseIncoming / parseOutgoing：运行时契约行为", () => {
     if (missingPayload.ok) return;
     expect(missingPayload.error).toMatchObject({ code: "protocol_error", path: "payload" });
 
-    const missingText = parseIncoming({ type: "chat.delta", payload: { turnId: "turn-1" } });
+    const missingText = parseIncoming({
+      type: "chat.delta",
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0 },
+    });
     expect(missingText.ok).toBe(false);
     if (missingText.ok) return;
     expect(missingText.error.code).toBe("protocol_error");
@@ -139,7 +162,7 @@ describe("parseIncoming / parseOutgoing：运行时契约行为", () => {
   it("additionalProperties=false 时拒绝协议未定义字段", () => {
     const result = parseIncoming({
       type: "chat.delta",
-      payload: { turnId: "turn-1", text: "x", debug: true },
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "x", debug: true },
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -199,9 +222,12 @@ describe("parseIncoming / parseOutgoing：运行时契约行为", () => {
     if (result.ok) return;
     expect(result.error.code).toBe("protocol_error");
     expect(result.error.message).toContain("方向错误");
-    expect(parseOutgoing({ type: "chat.delta", payload: { turnId: "t", text: "x" } }).ok).toBe(
-      false,
-    );
+    expect(
+      parseOutgoing({
+        type: "chat.delta",
+        payload: { turnId: "t", messageId: "m", index: 0, text: "x" },
+      }).ok,
+    ).toBe(false);
   });
 });
 
@@ -229,9 +255,9 @@ describe("sendMessage：类型安全的发送入口（纯函数）", () => {
   });
 
   it("消息类型守卫与清单一致", () => {
-    expect(MESSAGE_TYPES).toHaveLength(17);
+    expect(MESSAGE_TYPES).toHaveLength(18);
     expect(CLIENT_TO_SERVER_TYPES).toHaveLength(9);
-    expect(SERVER_TO_CLIENT_TYPES).toHaveLength(8);
+    expect(SERVER_TO_CLIENT_TYPES).toHaveLength(9);
     expect(isMessageType("chat.delta")).toBe(true);
     expect(isMessageType("session.list")).toBe(false);
     expect(isClientMessageType("chat.send")).toBe(true);

@@ -129,8 +129,9 @@ export default function ChatView() {
     if (text.length === 0) {
       return;
     }
-    sendChatMessage(text);
-    setDraft("");
+    if (sendChatMessage(text)) {
+      setDraft("");
+    }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
@@ -148,6 +149,9 @@ export default function ChatView() {
 
   const canRetry = lastTurnFailed && !streaming && messages.length > 0;
   const toolLine = describeToolActivity(toolActivity);
+  const hasStreamingBubble = messages.some(
+    (message) => message.role === "assistant" && message.status === "streaming",
+  );
 
   return (
     <main className="mx-auto flex h-full w-full max-w-3xl flex-col px-6 py-4">
@@ -200,6 +204,9 @@ export default function ChatView() {
         </div>
       </div>
 
+      {streaming && !hasStreamingBubble ? (
+        <p className="pb-1 text-[11px] text-slate-500">对方正在输入…</p>
+      ) : null}
       {toolLine ? <p className="pb-1 text-[11px] text-glow-300">{toolLine}</p> : null}
       {notice ? <p className="pb-2 text-[11px] text-amber-300">{notice}</p> : null}
 
@@ -262,15 +269,14 @@ export default function ChatView() {
               >
                 停止
               </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={draft.trim().length === 0}
-                className="rounded-full bg-glow-400/15 px-5 py-1.5 text-xs text-glow-300 ring-1 ring-inset ring-glow-400/40 transition hover:bg-glow-400/25 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                发送
-              </button>
-            )}
+            ) : null}
+            <button
+              type="submit"
+              disabled={draft.trim().length === 0}
+              className="rounded-full bg-glow-400/15 px-5 py-1.5 text-xs text-glow-300 ring-1 ring-inset ring-glow-400/40 transition hover:bg-glow-400/25 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              发送
+            </button>
           </div>
         </div>
       </form>

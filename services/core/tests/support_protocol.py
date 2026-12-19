@@ -39,13 +39,26 @@ CLIENT_SAMPLES: dict[str, dict[str, Any]] = {
 }
 
 SERVER_SAMPLES: dict[str, dict[str, Any]] = {
+    "chat.accepted": {
+        "type": "chat.accepted",
+        "payload": {
+            "turnId": "turn-001",
+            "userMessageIds": ["umsg-001", "umsg-002"],
+            "kind": "reply",
+        },
+    },
     "chat.delta": {
         "type": "chat.delta",
-        "payload": {"turnId": "turn-001", "text": "我在。"},
+        "payload": {"turnId": "turn-001", "messageId": "msg-001", "index": 0, "text": "我在。"},
     },
     "chat.done": {
         "type": "chat.done",
-        "payload": {"turnId": "turn-001", "messageId": "msg-001", "toolCalls": []},
+        "payload": {
+            "turnId": "turn-001",
+            "messageId": "msg-001",
+            "messageIds": ["msg-001"],
+            "toolCalls": [],
+        },
     },
     "tool.status": {
         "type": "tool.status",
@@ -101,6 +114,7 @@ EXPECTED_CLIENT_MESSAGE_TYPES = (
 )
 
 EXPECTED_SERVER_MESSAGE_TYPES = (
+    "chat.accepted",
     "chat.delta",
     "chat.done",
     "tool.status",
@@ -118,8 +132,9 @@ EXPECTED_PAYLOAD_KEYS: dict[str, set[str]] = {
     "chat.cancel": {"turnId"},
     "action.done": {"actionId"},
     "settings.get": set(),
-    "chat.delta": {"turnId", "text"},
-    "chat.done": {"turnId", "messageId", "toolCalls", "finishReason"},
+    "chat.accepted": {"turnId", "userMessageIds", "kind"},
+    "chat.delta": {"turnId", "messageId", "index", "text"},
+    "chat.done": {"turnId", "messageId", "messageIds", "toolCalls", "finishReason"},
     "tool.status": {"turnId", "tool", "state"},
     "emotion.update": {"state", "feeling"},
     "memory.debug": {"injectedIds", "suppressedIds", "budget"},

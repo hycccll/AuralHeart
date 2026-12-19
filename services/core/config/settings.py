@@ -35,6 +35,7 @@ SETTING_KEYS: tuple[str, ...] = (
     "tools_enabled",
     "context_window_tokens",
     "recent_turns",
+    "reply_debounce_ms",
 )
 
 #: 上下文窗口（token）可选档位；设置页另允许自定义。
@@ -59,6 +60,11 @@ DEFAULT_RECENT_TURNS = 8
 MIN_RECENT_TURNS = 0
 MAX_RECENT_TURNS = 50
 
+#: 用户连续发多条时，最后一条后静默多久合成一次生成（毫秒）。
+DEFAULT_REPLY_DEBOUNCE_MS = 1200
+MIN_REPLY_DEBOUNCE_MS = 0
+MAX_REPLY_DEBOUNCE_MS = 10_000
+
 #: 兼容设置页 F1 的字段名：``tool_calling`` 归一为 ``tools_enabled``。
 FIELD_ALIASES: dict[str, str] = {"tool_calling": "tools_enabled"}
 
@@ -77,6 +83,7 @@ class SettingsSnapshot:
     has_api_key: bool
     context_window_tokens: int
     recent_turns: int
+    reply_debounce_ms: int
 
     def to_payload(self) -> dict[str, Any]:
         """转成 HTTP 响应体 / 调试输出用的 dict。"""
@@ -87,6 +94,7 @@ class SettingsSnapshot:
             "has_api_key": self.has_api_key,
             "context_window_tokens": self.context_window_tokens,
             "recent_turns": self.recent_turns,
+            "reply_debounce_ms": self.reply_debounce_ms,
         }
 
 
@@ -106,6 +114,7 @@ class SettingsService:
             has_api_key=bool(raw.get("api_key", "")),
             context_window_tokens=_parse_context_window(raw.get("context_window_tokens", "")),
             recent_turns=_parse_recent_turns(raw.get("recent_turns", "")),
+            reply_debounce_ms=_parse_reply_debounce_ms(raw.get("reply_debounce_ms", "")),
         )
 
     def patch(self, values: Mapping[str, Any]) -> SettingsSnapshot:
@@ -161,6 +170,10 @@ class SettingsService:
             )
         if key == "recent_turns":
             return str(_normalize_int_setting(key, value, MIN_RECENT_TURNS, MAX_RECENT_TURNS))
+        if key == "reply_debounce_ms":
+            return str(
+                _normalize_int_setting(key, value, MIN_REPLY_DEBOUNCE_MS, MAX_REPLY_DEBOUNCE_MS)
+            )
         if key == "tools_enabled":
             if isinstance(value, bool):
                 return "true" if value else "false"
@@ -213,6 +226,17 @@ def _parse_recent_turns(value: str) -> int:
         return DEFAULT_RECENT_TURNS
     if not MIN_RECENT_TURNS <= parsed <= MAX_RECENT_TURNS:
         return DEFAULT_RECENT_TURNS
+    return parsed
+
+
+def _parse_reply_debounce_ms(value: str) -> int:
+    """读库里的聚合窗口；缺失/损坏时回落默认 1200ms。"""
+    try:
+        parsed = int(value.strip())
+    except ValueError:
+        return DEFAULT_REPLY_DEBOUNCE_MS
+    if not MIN_REPLY_DEBOUNCE_MS <= parsed <= MAX_REPLY_DEBOUNCE_MS:
+        return DEFAULT_REPLY_DEBOUNCE_MS
     return parsed
 
 

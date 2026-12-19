@@ -9,110 +9,204 @@ function errorEvent(
   return describeWsError(code, "测试错误", true);
 }
 
-describe("useChatStore", () => {
+const store = () => useChatStore.getState();
+
+describe("useChatStore（多条输入 + 多气泡）", () => {
   beforeEach(() => {
     useChatStore.getState().reset();
   });
 
-  it("发送时先插入用户消息与流式助手占位", () => {
-    const begun = useChatStore.getState().beginTurn("  你好  ");
-    expect(begun).not.toBeNull();
+  it("发送只插入用户消息；生成中仍可继续发送", () => {
+    const first = store().beginTurn("  你好  ");
+    expect(first).not.toBeNull();
+    expect(store().beginTurn("   ")).toBeNull();
 
-    const state = useChatStore.getState();
-    expect(state.messages).toHaveLength(2);
-    expect(state.messages[0]).toMatchObject({ role: "user", text: "你好", status: "done" });
-    expect(state.messages[1]).toMatchObject({ role: "assistant", text: "", status: "streaming" });
+    let state = store();
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0]).toMatchObject({
+      role: "user",
+      text: "你好",
+      status: "done",
+      turnId: null,
+    });
     expect(state.streaming).toBe(true);
     expect(state.awaitingFirstDelta).toBe(true);
-    expect(state.lastUserText).toBe("你好");
+
+    const second = store().beginTurn("还在吗");
+    expect(second).not.toBeNull();
+    state = store();
+    expect(state.messages.map((message) => message.text)).toEqual(["你好", "还在吗"]);
+    expect(state.streaming).toBe(true);
+    expect(state.lastUserText).toBe("还在吗");
   });
 
-  it("拒绝空文本与并发回合", () => {
-    expect(useChatStore.getState().beginTurn("   ")).toBeNull();
-    useChatStore.getState().beginTurn("第一条");
-    expect(useChatStore.getState().beginTurn("第二条")).toBeNull();
-  });
+  it("chat.accepted 回填本批用户消息的 turnId 与 messageId", () => {
+    store().beginTurn("第一条");
+    store().beginTurn("第二条");
+    store().attachTurn("turn-1", ["srv-1", "srv-2"]);
 
-  it("delta 累积文本并回填 turnId，done 收尾", () => {
-    useChatStore.getState().beginTurn("你好");
-    useChatStore.getState().applyDelta("turn-1", "你");
-    useChatStore.getState().applyDelta("turn-1", "好呀");
-
-    let state = useChatStore.getState();
-    const assistant = state.messages[1];
-    expect(assistant.text).toBe("你好呀");
-    expect(assistant.turnId).toBe("turn-1");
+    const state = store();
+    expect(state.messages.map((message) => message.messageId)).toEqual(["srv-1", "srv-2"]);
+    expect(state.messages.every((message) => message.turnId === "turn-1")).toBe(true);
     expect(state.activeTurnId).toBe("turn-1");
     expect(state.awaitingFirstDelta).toBe(false);
+    expect(state.streaming).toBe(true);
+  });
 
-    state.finishTurn("turn-1", { messageId: "msg-1", toolCalls: [{ tool: "memory.search" }] });
-    state = useChatStore.getState();
-    expect(state.messages[1]).toMatchObject({
-      status: "done",
+  it("delta 按 messageId 开气泡；新气泡让上一条收尾；done 结束本轮", () => {
+    store().beginTurn("你好");
+    store().attachTurn("turn-1", ["u-1"]);
+    store().applyDelta("turn-1", "msg-1", 0, "第一");
+    store().applyDelta("turn-1", "msg-1", 0, "句");
+    expect(store().messages).toHaveLength(2);
+    expect(store().messages[1]).toMatchObject({
+      role: "assistant",
+      text: "第一句",
+      status: "streaming",
+      bubbleIndex: 0,
       messageId: "msg-1",
-      text: "你好呀",
     });
-    expect(state.messages[1].toolCalls).toHaveLength(1);
+
+    store().applyDelta("turn-1", "msg-2", 1, "第二句");
+    let state = store();
+    expect(state.messages).toHaveLength(3);
+    expect(state.messages[1]).toMatchObject({ status: "done", text: "第一句" });
+    expect(state.messages[2]).toMatchObject({
+      text: "第二句",
+      status: "streaming",
+      bubbleIndex: 1,
+      messageId: "msg-2",
+    });
+
+    store().finishTurn("turn-1", {
+      messageId: "msg-2",
+      messageIds: ["msg-1", "msg-2"],
+      toolCalls: [{ name: "memory.search" }],
+      finishReason: "stop",
+    });
+    state = store();
+    expect(state.messages[1].status).toBe("done");
+    expect(state.messages[2]).toMatchObject({
+      status: "done",
+      finishReason: "stop",
+      toolCalls: [{ name: "memory.search" }],
+    });
     expect(state.streaming).toBe(false);
     expect(state.activeTurnId).toBeNull();
     expect(state.lastTurnFailed).toBe(false);
   });
 
-  it("取消：本地立即停，拿到首个 delta 后只回填 turnId 不再追加文本", () => {
-    useChatStore.getState().beginTurn("讲个长故事");
-    useChatStore.getState().cancelCurrentTurn();
+  it("生成中再发：当前回合 done 后仍等待下一批 accepted", () => {
+    store().beginTurn("第一条");
+    store().attachTurn("turn-1", ["u-1"]);
+    store().applyDelta("turn-1", "msg-1", 0, "回");
+    store().beginTurn("第二条");
+    expect(store().messages.at(-1)).toMatchObject({ role: "user", turnId: null });
 
-    let state = useChatStore.getState();
+    store().finishTurn("turn-1", { messageId: "msg-1", messageIds: ["msg-1"], toolCalls: [] });
+    let state = store();
+    expect(state.streaming).toBe(true);
+    expect(state.awaitingFirstDelta).toBe(true);
+    expect(state.activeTurnId).toBeNull();
+
+    store().attachTurn("turn-2", ["u-2"]);
+    state = store();
+    expect(state.activeTurnId).toBe("turn-2");
+    expect(state.messages.at(-1)).toMatchObject({ turnId: "turn-2", messageId: "u-2" });
+    expect(state.awaitingFirstDelta).toBe(false);
+  });
+
+  it("空回复 done 也保留一个空气泡", () => {
+    store().beginTurn("在吗");
+    store().attachTurn("turn-1", ["u-1"]);
+    store().finishTurn("turn-1", { messageId: "msg-empty", messageIds: [], toolCalls: [] });
+
+    let state = store();
+    expect(state.messages).toHaveLength(2);
+    expect(state.messages[1]).toMatchObject({
+      role: "assistant",
+      text: "",
+      status: "done",
+      messageId: "msg-empty",
+    });
+    expect(state.streaming).toBe(false);
+    state = store();
+  });
+
+  it("取消：有气泡标 cancelled；提前取消在 accepted 后仍会补发取消", () => {
+    store().beginTurn("长故事");
+    store().attachTurn("turn-1", ["u-1"]);
+    store().applyDelta("turn-1", "msg-1", 0, "说到一半");
+    store().cancelCurrentTurn();
+
+    let state = store();
     expect(state.messages[1].status).toBe("cancelled");
     expect(state.cancelRequested).toBe(true);
     expect(state.streaming).toBe(false);
+    store().noteCancelled();
+    expect(store().cancelRequested).toBe(false);
 
-    useChatStore.getState().attachTurn("turn-late");
-    state = useChatStore.getState();
-    expect(state.activeTurnId).toBe("turn-late");
-    expect(state.messages[1].text).toBe("");
-    expect(state.messages[1].status).toBe("cancelled");
-
-    useChatStore.getState().noteCancelled();
-    expect(useChatStore.getState().cancelRequested).toBe(false);
+    store().reset();
+    store().beginTurn("还没 accepted 就取消");
+    store().cancelCurrentTurn();
+    expect(store().cancelRequested).toBe(true);
+    store().attachTurn("turn-2", ["u-2"]);
+    expect(store().activeTurnId).toBe("turn-2");
+    expect(store().cancelRequested).toBe(true);
+    store().noteCancelled();
+    state = store();
+    expect(state.cancelRequested).toBe(false);
+    expect(state.streaming).toBe(false);
   });
 
-  it("服务端 error 标记当前回合失败并保留可读错误", () => {
-    useChatStore.getState().beginTurn("在吗");
-    useChatStore.getState().applyDelta("turn-2", "我在");
-    useChatStore.getState().failCurrentTurn(errorEvent("model_unavailable"));
+  it("服务端 error 标记当前回合失败；没有气泡时给一个失败占位", () => {
+    store().beginTurn("在吗");
+    store().attachTurn("turn-1", ["u-1"]);
+    store().applyDelta("turn-1", "msg-1", 0, "我在");
+    store().failCurrentTurn(errorEvent("model_unavailable"));
 
-    const state = useChatStore.getState();
+    let state = store();
     expect(state.messages[1].status).toBe("error");
     expect(state.messages[1].text).toBe("我在");
     expect(state.messages[1].errorCode).toBe("model_unavailable");
     expect(state.error?.code).toBe("model_unavailable");
-    expect(state.error?.label).toContain("模型不可用");
     expect(state.streaming).toBe(false);
     expect(state.lastTurnFailed).toBe(true);
+
+    store().reset();
+    store().beginTurn("还没回");
+    store().attachTurn("turn-2", ["u-2"]);
+    store().failCurrentTurn(errorEvent("model_unavailable"));
+    state = store();
+    expect(state.messages).toHaveLength(2);
+    expect(state.messages[1]).toMatchObject({ role: "assistant", status: "error" });
   });
 
   it("重试复用最后一条用户消息，不重复插入用户气泡", () => {
-    useChatStore.getState().beginTurn("再说一次");
-    useChatStore.getState().failCurrentTurn(errorEvent("internal_error"));
+    store().beginTurn("再说一次");
+    store().attachTurn("turn-1", ["u-1"]);
+    store().failCurrentTurn(errorEvent("internal_error"));
 
-    const retry = useChatStore.getState().retryBegin();
+    const retry = store().retryBegin();
     expect(retry?.text).toBe("再说一次");
 
-    const state = useChatStore.getState();
+    const state = store();
     expect(state.messages.filter((message) => message.role === "user")).toHaveLength(1);
-    expect(state.messages).toHaveLength(2);
-    expect(state.messages[1].status).toBe("streaming");
+    expect(state.messages).toHaveLength(1);
+    expect(state.messages[0].turnId).toBeNull();
+    expect(state.streaming).toBe(true);
+    expect(state.awaitingFirstDelta).toBe(true);
     expect(state.error).toBeNull();
     expect(state.lastTurnFailed).toBe(false);
   });
 
   it("断线中断保留已收到文本并标记 interrupted", () => {
-    useChatStore.getState().beginTurn("断线测试");
-    useChatStore.getState().applyDelta("turn-3", "说到一半");
-    useChatStore.getState().interruptCurrentTurn();
+    store().beginTurn("断线测试");
+    store().attachTurn("turn-1", ["u-1"]);
+    store().applyDelta("turn-1", "msg-1", 0, "说到一半");
+    store().interruptCurrentTurn();
 
-    const state = useChatStore.getState();
+    const state = store();
     expect(state.messages[1]).toMatchObject({ status: "interrupted", text: "说到一半" });
     expect(state.notice).toContain("连接中断");
     expect(state.lastTurnFailed).toBe(true);
@@ -120,50 +214,48 @@ describe("useChatStore", () => {
   });
 
   it("finishReason=length 时提示回复被截断", () => {
-    useChatStore.getState().beginTurn("写长一点");
-    useChatStore.getState().applyDelta("turn-len", "写到这里");
-    useChatStore
-      .getState()
-      .finishTurn("turn-len", { messageId: "msg-len", toolCalls: [], finishReason: "length" });
+    store().beginTurn("写长一点");
+    store().attachTurn("turn-len", ["u-1"]);
+    store().applyDelta("turn-len", "msg-len", 0, "写到这里");
+    store().finishTurn("turn-len", {
+      messageId: "msg-len",
+      messageIds: ["msg-len"],
+      toolCalls: [],
+      finishReason: "length",
+    });
 
-    const state = useChatStore.getState();
+    let state = store();
     expect(state.messages[1].finishReason).toBe("length");
     expect(state.notice).toContain("已被截断");
     expect(state.lastTurnFailed).toBe(false);
-  });
 
-  it("finishReason 缺省为 null，正常结束无截断提示", () => {
-    useChatStore.getState().beginTurn("正常");
-    useChatStore.getState().applyDelta("turn-ok", "好的");
-    useChatStore.getState().finishTurn("turn-ok", { messageId: "msg-ok", toolCalls: [] });
-
-    const state = useChatStore.getState();
+    store().reset();
+    store().beginTurn("正常");
+    store().attachTurn("turn-ok", ["u-ok"]);
+    store().applyDelta("turn-ok", "msg-ok", 0, "好的");
+    store().finishTurn("turn-ok", {
+      messageId: "msg-ok",
+      messageIds: ["msg-ok"],
+      toolCalls: [],
+    });
+    state = store();
     expect(state.messages[1].finishReason).toBeNull();
     expect(state.notice).toBeNull();
   });
 
-  it("取消后迟到的 done 不覆盖最终状态", () => {
-    useChatStore.getState().beginTurn("取消后 done");
-    useChatStore.getState().cancelCurrentTurn();
-    useChatStore.getState().finishTurn("turn-4", { messageId: "msg-late", toolCalls: [] });
-
-    const state = useChatStore.getState();
-    expect(state.messages[1].status).toBe("cancelled");
-    expect(state.messages[1].messageId).toBeNull();
-    expect(state.streaming).toBe(false);
-  });
-
   it("工具状态变成可读提示，回合结束后清空", () => {
-    useChatStore.getState().beginTurn("查一下记忆");
-    useChatStore.getState().applyDelta("turn-tool", "我先想想");
-    useChatStore.getState().noteToolStatus("turn-tool", "memory.search", "running");
+    store().beginTurn("查一下记忆");
+    store().attachTurn("turn-tool", ["u-tool"]);
+    store().applyDelta("turn-tool", "msg-tool", 0, "我先想想");
+    store().noteToolStatus("turn-tool", "memory.search", "running");
+    expect(describeToolActivity(store().toolActivity)).toBe("正在调用工具 memory.search…");
 
-    expect(describeToolActivity(useChatStore.getState().toolActivity)).toBe(
-      "正在调用工具 memory.search…",
-    );
-
-    useChatStore.getState().finishTurn("turn-tool", { messageId: "msg-tool", toolCalls: [] });
-    expect(useChatStore.getState().toolActivity).toBeNull();
+    store().finishTurn("turn-tool", {
+      messageId: "msg-tool",
+      messageIds: ["msg-tool"],
+      toolCalls: [],
+    });
+    expect(store().toolActivity).toBeNull();
   });
 
   it("工具状态映射覆盖运行/成功/失败/未知", () => {
@@ -183,6 +275,6 @@ describe("useChatStore", () => {
   });
 
   it("重试在没有历史输入时返回 null", () => {
-    expect(useChatStore.getState().retryBegin()).toBeNull();
+    expect(store().retryBegin()).toBeNull();
   });
 });

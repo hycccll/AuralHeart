@@ -38,6 +38,8 @@ DEFAULT_PERSONA = (
     "不需要用户重复自我介绍；不确定或没发生过的不要编造，也不要假装记得。"
     "你的对话与重要信息保存在本地记忆库中，同一角色跨重启仍然保留；"
     "被问到记忆能力时按此如实回答，不要否定自己的记忆，也不要把用户当成第一次见面。"
+    "聊天时像发消息一样自然：通常分成 1–4 条短消息，相邻两条之间单独一行写 |||；"
+    "不要用问答模板或长篇说明，一次只说该说的；只有一条消息时不要写分隔符。"
 )
 
 _L3_HEADER = "【可参考的记忆】"
@@ -110,14 +112,19 @@ class ContextAssembler:
     async def build(
         self,
         session_id: str,
-        user_text: str,
+        user_text: str | Sequence[str],
         candidates: Sequence[Candidate] = (),
         *,
         window_tokens: int | None = None,
         recent_turns: int | None = None,
+        exclude_turn_id: str | None = None,
         summarize: Summarizer | None = None,
     ) -> AssembledContext:
-        """装配本轮 prompt；历史只取最近 N 轮，未超窗保持原文，超窗逐层摘要压缩。"""
+        """装配本轮 prompt；历史只取最近 N 轮，未超窗保持原文，超窗逐层摘要压缩。
+
+        ``user_text`` 支持一组本轮用户消息（连发多条时每条各自成一个 user message）；
+        ``exclude_turn_id`` 用于排除已落库的本回合消息，避免和 L5 重复。
+        """
         window = self._window_tokens if window_tokens is None else window_tokens
         if window <= 0:
             raise ValueError("window_tokens 必须大于 0")
@@ -129,7 +136,9 @@ class ContextAssembler:
         memory_lines = [render_candidate(candidate) for candidate in candidates]
         memory_text = f"{_L3_HEADER}\n" + "\n".join(memory_lines) if memory_lines else None
 
-        rows = self._conversations.recent_messages(session_id, limit=turn_limit * 2)
+        rows = self._conversations.recent_messages(
+            session_id, limit=turn_limit * 2, exclude_turn_id=exclude_turn_id
+        )
         history: list[dict[str, object]] = [
             {"role": row.role, "content": row.content} for row in rows
         ]
@@ -138,7 +147,10 @@ class ContextAssembler:
         older_summary: str | None = None
         recent_summary: str | None = None
         compressed_layers: list[str] = []
-        input_message: dict[str, object] = {"role": "user", "content": user_text}
+        input_texts = [user_text] if isinstance(user_text, str) else list(user_text)
+        input_messages: list[dict[str, object]] = [
+            {"role": "user", "content": text} for text in input_texts
+        ]
 
         def history_messages() -> list[dict[str, object]]:
             items: list[dict[str, object]] = []
@@ -157,7 +169,7 @@ class ContextAssembler:
             if memory_text is not None:
                 messages.append({"role": "system", "content": memory_text})
             messages.extend(history_messages())
-            messages.append(input_message)
+            messages.extend(input_messages)
             return messages
 
         total = estimate_messages_tokens(compose())
@@ -215,7 +227,7 @@ class ContextAssembler:
                     else 0
                 ),
                 "history": estimate_messages_tokens(history_items),
-                "input": estimate_message_tokens(input_message),
+                "input": estimate_messages_tokens(input_messages),
             },
             "compressedLayers": compressed_layers,
         }

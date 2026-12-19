@@ -24,6 +24,7 @@ class MessageRow:
     role: str
     content: str
     created_at: str
+    turn_id: str | None = None
 
 
 class ConversationStore:
@@ -53,6 +54,7 @@ class ConversationStore:
         content: str,
         *,
         message_id: str | None = None,
+        turn_id: str | None = None,
     ) -> str:
         """追加一条消息并返回 id；角色只允许 user/assistant，原文不能为空。"""
         if role not in ROLES:
@@ -65,25 +67,34 @@ class ConversationStore:
         try:
             with connection:
                 connection.execute(
-                    "INSERT INTO messages(id, session_id, role, content, created_at) "
-                    "VALUES(?, ?, ?, ?, ?)",
-                    (message_id, session_id, role, content, utc_now_iso()),
+                    "INSERT INTO messages(id, session_id, role, content, created_at, turn_id) "
+                    "VALUES(?, ?, ?, ?, ?, ?)",
+                    (message_id, session_id, role, content, utc_now_iso(), turn_id),
                 )
         finally:
             connection.close()
         return message_id
 
-    def recent_messages(self, session_id: str, limit: int = 10) -> list[MessageRow]:
+    def recent_messages(
+        self,
+        session_id: str,
+        limit: int = 10,
+        *,
+        exclude_turn_id: str | None = None,
+    ) -> list[MessageRow]:
         """最近 ``limit`` 条消息，按时间正序返回（旧→新，便于直接拼进 prompt）。"""
         if limit <= 0:
             return []
         connection = self._database.connect()
         try:
-            rows = connection.execute(
-                "SELECT * FROM messages WHERE session_id = ? "
-                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
-                (session_id, limit),
-            ).fetchall()
+            query = "SELECT * FROM messages WHERE session_id = ?"
+            params: list[object] = [session_id]
+            if exclude_turn_id is not None:
+                query += " AND (turn_id IS NULL OR turn_id != ?)"
+                params.append(exclude_turn_id)
+            query += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+            params.append(limit)
+            rows = connection.execute(query, params).fetchall()
         finally:
             connection.close()
         return [
@@ -93,6 +104,7 @@ class ConversationStore:
                 role=str(row["role"]),
                 content=str(row["content"]),
                 created_at=str(row["created_at"]),
+                turn_id=row["turn_id"],
             )
             for row in reversed(rows)
         ]

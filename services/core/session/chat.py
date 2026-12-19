@@ -25,7 +25,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from config.settings import SettingsError, SettingsService
@@ -49,6 +49,7 @@ from protocol import (
 from providers.errors import ModelError
 from providers.provider import ModelConfig, ModelProvider
 from providers.sse import ModelChunk
+from session.bubbles import BubbleSplitter
 from session.protocol_io import new_message_id
 
 if TYPE_CHECKING:
@@ -107,19 +108,53 @@ class ChatRuntime:
 async def stream_turn(
     session: ClientSession,
     turn: Turn,
-    text: str,
+    user_texts: Sequence[str],
     runtime: ChatRuntime,
 ) -> None:
-    """执行一个聊天回合：流式转发、剥离 feeling、收尾 done、错误映射。"""
+    """执行一个聊天回合：多气泡流式转发、剥离 feeling、收尾 done、错误映射。"""
     provider: StreamingProvider | None = None
     parser = FeelingsParser()
+    splitter = BubbleSplitter()
     finish_reason: str | None = None
-    visible_chars = 0
     reasoning_chars = 0
-    visible_parts: list[str] = []
+    visible_chars = 0
+    bubbles: list[tuple[str, str]] = []
+    current_id: str | None = None
+    current_parts: list[str] = []
+
+    async def close_bubble() -> None:
+        nonlocal current_id, current_parts
+        if current_id is None:
+            return
+        joined = "".join(current_parts).strip()
+        if joined:
+            bubbles.append((current_id, joined))
+        current_id = None
+        current_parts = []
+
+    async def feed(events: list[str | None]) -> None:
+        nonlocal current_id, current_parts, visible_chars
+        for event in events:
+            if event is None:
+                await close_bubble()
+                continue
+            text = event
+            if current_id is None:
+                # 新气泡开头不显示分隔符留下的换行/空白。
+                text = text.lstrip("\r\n \t")
+                if not text:
+                    continue
+                current_id = new_message_id()
+                current_parts = []
+            current_parts.append(text)
+            visible_chars += len(text)
+            await _send_delta(session, turn, current_id, len(bubbles), text)
+
     try:
         provider = runtime.create_provider()
-        messages, observation = await _build_messages(session, text, runtime, provider)
+        messages, observation = await _build_messages(
+            session, user_texts, runtime, provider, turn.turn_id
+        )
         logger.info(
             "context turnId=%s window=%s total=%s compressed=%s layers=%s",
             turn.turn_id,
@@ -138,25 +173,25 @@ async def stream_turn(
                 continue
             visible = parser.push(chunk.text)
             if visible:
-                visible_chars += len(visible)
-                visible_parts.append(visible)
-                await _send_delta(session, turn, visible)
+                await feed(splitter.push(visible))
         tail = parser.flush()
         if tail:
-            visible_chars += len(tail)
-            visible_parts.append(tail)
-            await _send_delta(session, turn, tail)
+            await feed(splitter.push(tail))
+        await feed(splitter.flush())
+        await close_bubble()
         feeling = parser.finish()
         if feeling is not None:
             # TODO(T5-2): feeling → PersonModel / emotion.update。
             logger.debug("本轮 feeling emotion=%s", feeling.emotion)
-        reply_message_id = new_message_id()
+        message_ids = [message_id for message_id, _text in bubbles]
+        reply_message_id = message_ids[-1] if message_ids else new_message_id()
         await session.send(
             ChatDone(
                 type="chat.done",
                 payload=ChatDonePayload(
                     turnId=turn.turn_id,
                     messageId=reply_message_id,
+                    messageIds=message_ids,
                     toolCalls=[],
                     finishReason=finish_reason,
                 ),
@@ -164,16 +199,17 @@ async def stream_turn(
             turn.trace_id,
         )
         logger.info(
-            "chat.done turnId=%s visibleChars=%d reasoningChars=%d finish=%s",
+            "chat.done turnId=%s bubbles=%d visibleChars=%d reasoningChars=%d finish=%s",
             turn.turn_id,
+            len(bubbles),
             visible_chars,
             reasoning_chars,
             finish_reason,
         )
-        # 回复已经下发之后才落库，避免拖慢首字节/整轮延迟。
-        # T3-3：user/assistant 写入 messages 表（下一轮 L4 用）；T4-7：用户原文异步写回记忆。
-        _record_turn(session, text, "".join(visible_parts), reply_message_id, runtime)
-        _submit_turn_memory(session, text, runtime)
+        # 用户消息已由 chat_worker 在回合成立时落库；这里只写助手气泡。
+        _record_assistant_bubbles(session, turn.turn_id, bubbles, runtime)
+        for text in user_texts:
+            _submit_turn_memory(session, text, runtime)
     except SettingsError as exc:
         await _send_error(session, turn, ErrorCode.INVALID_SETTINGS, str(exc), retryable=False)
     except ContextOverflowError as exc:
@@ -218,9 +254,10 @@ def _make_summarizer(provider: StreamingProvider) -> Summarizer:
 
 async def _build_messages(
     session: ClientSession,
-    user_text: str,
+    user_texts: Sequence[str],
     runtime: ChatRuntime,
     provider: StreamingProvider,
+    turn_id: str,
 ) -> tuple[list[dict[str, object]], dict[str, object] | None]:
     """装配本轮 prompt（L1 人设 + L3 记忆 + L4 历史 + L5 当轮）。
 
@@ -229,19 +266,20 @@ async def _build_messages(
     没有时退回最小列表「本轮输入 + 最多一条记忆」。
     """
     session_id = session.character_id
-    candidates = _retrieve_candidates(session_id, user_text, runtime)
+    candidates = _retrieve_candidates(session_id, "\n".join(user_texts), runtime)
     if runtime.assembler is not None and session_id:
         settings = runtime.settings.snapshot()
         assembled = await runtime.assembler.build(
             session_id,
-            user_text,
+            user_texts,
             candidates,
             window_tokens=settings.context_window_tokens,
             recent_turns=settings.recent_turns,
+            exclude_turn_id=turn_id,
             summarize=_make_summarizer(provider),
         )
         return assembled.messages, assembled.observation
-    messages: list[dict[str, object]] = [{"role": "user", "content": user_text}]
+    messages: list[dict[str, object]] = [{"role": "user", "content": text} for text in user_texts]
     if candidates:
         messages.insert(
             0,
@@ -264,27 +302,30 @@ def _retrieve_candidates(
         return []
 
 
-def _record_turn(
+def _record_assistant_bubbles(
     session: ClientSession,
-    user_text: str,
-    reply_text: str,
-    reply_message_id: str,
+    turn_id: str,
+    bubbles: Sequence[tuple[str, str]],
     runtime: ChatRuntime,
 ) -> None:
-    """把本轮 user/assistant 写入 messages 表（L4 历史）；失败不影响回复。"""
+    """把本轮助手气泡写入 messages 表（带 turn_id，供 L4 历史）；失败不影响回复。"""
     conversations = runtime.conversations
     session_id = session.character_id
     if conversations is None or not session_id:
         return
-    try:
-        if user_text.strip():
-            conversations.add_message(session_id, "user", user_text)
-        if reply_text.strip():
+    for message_id, text in bubbles:
+        if not text.strip():
+            continue
+        try:
             conversations.add_message(
-                session_id, "assistant", reply_text, message_id=reply_message_id
+                session_id,
+                "assistant",
+                text,
+                message_id=message_id,
+                turn_id=turn_id,
             )
-    except Exception:
-        logger.exception("对话写入 messages 表失败（不影响回复）")
+        except Exception:
+            logger.exception("助手气泡写入 messages 表失败（不影响回复）")
 
 
 def _submit_turn_memory(session: ClientSession, user_text: str, runtime: ChatRuntime) -> None:
@@ -312,13 +353,20 @@ def _submit_turn_memory(session: ClientSession, user_text: str, runtime: ChatRun
         logger.exception("提交记忆写回失败（不影响回复）")
 
 
-async def _send_delta(session: ClientSession, turn: Turn, text: str) -> None:
+async def _send_delta(
+    session: ClientSession, turn: Turn, message_id: str, index: int, text: str
+) -> None:
     if not text:
         return
     await session.send(
         ChatDelta(
             type="chat.delta",
-            payload=ChatDeltaPayload(turnId=turn.turn_id, text=text),
+            payload=ChatDeltaPayload(
+                turnId=turn.turn_id,
+                messageId=message_id,
+                index=index,
+                text=text,
+            ),
         ),
         turn.trace_id,
     )

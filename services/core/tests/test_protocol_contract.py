@@ -41,8 +41,8 @@ from tests.support_protocol import (
 def test_message_catalog_matches_design_section_8() -> None:
     assert CLIENT_MESSAGE_TYPES == EXPECTED_CLIENT_MESSAGE_TYPES
     assert SERVER_MESSAGE_TYPES == EXPECTED_SERVER_MESSAGE_TYPES
-    assert len(ALL_MESSAGE_TYPES) == 17
-    assert len(set(ALL_MESSAGE_TYPES)) == 17
+    assert len(ALL_MESSAGE_TYPES) == 18
+    assert len(set(ALL_MESSAGE_TYPES)) == 18
     assert set(SAMPLES) == set(ALL_MESSAGE_TYPES)
     assert set(MODEL_BY_TYPE) == set(ALL_MESSAGE_TYPES)
 

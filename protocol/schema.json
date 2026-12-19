@@ -17,6 +17,7 @@
       "settings.patch"
     ],
     "serverToClient": [
+      "chat.accepted",
       "chat.delta",
       "chat.done",
       "tool.status",
@@ -36,6 +37,7 @@
       "memory.export",
       "settings.get",
       "settings.patch",
+      "chat.accepted",
       "chat.delta",
       "chat.done",
       "tool.status",
@@ -75,6 +77,9 @@
       "$ref": "#/$defs/SettingsPatch"
     },
     {
+      "$ref": "#/$defs/ChatAccepted"
+    },
+    {
       "$ref": "#/$defs/ChatDelta"
     },
     {
@@ -103,6 +108,7 @@
     "mapping": {
       "action.done": "#/$defs/ActionDone",
       "action.start": "#/$defs/ActionStart",
+      "chat.accepted": "#/$defs/ChatAccepted",
       "chat.cancel": "#/$defs/ChatCancel",
       "chat.delta": "#/$defs/ChatDelta",
       "chat.done": "#/$defs/ChatDone",
@@ -194,6 +200,61 @@
       "title": "ActionStartPayload",
       "type": "object"
     },
+    "ChatAccepted": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "chat.accepted",
+          "title": "Type",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ChatAcceptedPayload"
+        }
+      },
+      "required": [
+        "type",
+        "payload"
+      ],
+      "title": "ChatAccepted",
+      "type": "object"
+    },
+    "ChatAcceptedPayload": {
+      "additionalProperties": false,
+      "description": "`chat.accepted` 载荷：服务端已把一批用户消息组成一个回合。",
+      "properties": {
+        "turnId": {
+          "description": "回合 ID；本回合后续 delta/done 都带它",
+          "minLength": 1,
+          "title": "Turnid",
+          "type": "string"
+        },
+        "userMessageIds": {
+          "description": "本批用户消息在 messages 表中的 ID，按用户发送顺序",
+          "items": {
+            "type": "string"
+          },
+          "title": "Usermessageids",
+          "type": "array"
+        },
+        "kind": {
+          "default": "reply",
+          "description": "reply=响应用户消息；proactive=角色主动发起",
+          "enum": [
+            "reply",
+            "proactive"
+          ],
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turnId",
+        "userMessageIds"
+      ],
+      "title": "ChatAcceptedPayload",
+      "type": "object"
+    },
     "ChatCancel": {
       "additionalProperties": false,
       "properties": {
@@ -259,6 +320,18 @@
           "title": "Turnid",
           "type": "string"
         },
+        "messageId": {
+          "description": "本条助手气泡的消息 ID（本轮内唯一）",
+          "minLength": 1,
+          "title": "Messageid",
+          "type": "string"
+        },
+        "index": {
+          "description": "本条气泡在本轮内的序号（从 0 起）",
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
         "text": {
           "description": "本轮增量文本",
           "title": "Text",
@@ -267,6 +340,8 @@
       },
       "required": [
         "turnId",
+        "messageId",
+        "index",
         "text"
       ],
       "title": "ChatDeltaPayload",
@@ -302,10 +377,18 @@
           "type": "string"
         },
         "messageId": {
-          "description": "本轮助手消息 ID（messages 表主键）",
+          "description": "本轮最后一条助手消息 ID（兼容字段）",
           "minLength": 1,
           "title": "Messageid",
           "type": "string"
+        },
+        "messageIds": {
+          "description": "本轮生成的全部助手消息 ID，按气泡顺序；空回复时为空列表",
+          "items": {
+            "type": "string"
+          },
+          "title": "Messageids",
+          "type": "array"
         },
         "toolCalls": {
           "description": "本轮工具调用摘要；元素结构 §8 未定义，P0 可为空数组",
@@ -333,6 +416,7 @@
       "required": [
         "turnId",
         "messageId",
+        "messageIds",
         "toolCalls"
       ],
       "title": "ChatDonePayload",

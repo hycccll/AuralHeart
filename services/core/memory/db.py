@@ -59,7 +59,8 @@ CREATE TABLE IF NOT EXISTS messages (
     session_id TEXT NOT NULL,
     role       TEXT NOT NULL,
     content    TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    turn_id    TEXT
 );
 """
 
@@ -98,6 +99,11 @@ class Database:
         connection = sqlite3.connect(self.path)
         connection.row_factory = sqlite3.Row
         connection.executescript(_SCHEMA)
+        columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(messages)")}
+        if "turn_id" not in columns:
+            # 旧库补列（新库已在 CREATE TABLE 里；不新增迁移框架）。
+            connection.execute("ALTER TABLE messages ADD COLUMN turn_id TEXT")
+            connection.commit()
         return connection
 
     def get_settings(self) -> dict[str, str]:

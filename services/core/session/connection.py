@@ -100,6 +100,9 @@ class ClientSession:
         self.context_window_tokens: int | None = None
 
         self._turns: dict[str, Turn] = {}
+        #: chat_worker 的入站 inbox：`(text, trace_id)` 按到达顺序；由 chat_worker 取批。
+        self.chat_queue: list[tuple[str, str]] = []
+        self.chat_worker: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         self._send_lock = asyncio.Lock()
         self.closed = False
@@ -183,6 +186,11 @@ class ClientSession:
             return
         self._shutdown_done = True
         self.closed = True
+
+        worker = self.chat_worker
+        self.chat_worker = None
+        if worker is not None and not worker.done():
+            worker.cancel()
 
         heartbeat_task = self._heartbeat_task
         self._heartbeat_task = None

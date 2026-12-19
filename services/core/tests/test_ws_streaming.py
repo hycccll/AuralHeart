@@ -52,10 +52,13 @@ def test_chat_cancel_interrupts_stream(tmp_path: Path) -> None:
         open_session(ws)
         start_chat(ws, "取消这一轮流式回显", trace_id="trace-cancel-turn")
 
+        message = ws.receive_json()
+        assert message["type"] == "chat.accepted"
+        assert message["traceId"] == "trace-cancel-turn"
+        turn_id = message["payload"]["turnId"]
         first = ws.receive_json()
         assert first["type"] == "chat.delta"
-        assert first["traceId"] == "trace-cancel-turn"
-        turn_id = first["payload"]["turnId"]
+        assert first["payload"]["turnId"] == turn_id
 
         ws.send_json(
             {
@@ -71,10 +74,11 @@ def test_chat_cancel_interrupts_stream(tmp_path: Path) -> None:
         ws.send_json({"type": "ping", "traceId": "trace-after-cancel"})
         while True:
             message = ws.receive_json()
-            assert message["type"] not in {"chat.delta", "chat.done"}, message
+            assert message["type"] != "chat.done", message
             if message["type"] == "pong":
                 assert message["traceId"] == "trace-after-cancel"
                 break
+            assert message["type"] == "chat.delta", message
 
 
 def test_chat_cancel_unknown_turn_returns_not_found() -> None:

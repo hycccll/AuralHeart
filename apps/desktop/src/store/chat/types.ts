@@ -1,8 +1,9 @@
 /**
- * 聊天状态定义（F2 / T2-5，T-S1 从 chatStore 拆出）。
+ * 聊天状态定义（多条输入 + 多气泡）。
  *
- * 只放类型：消息/回合的数据形状与 store 动作签名，不含实现。
- * 实现见 `../chatStore.ts`（actions）与 `./selectors.ts`（派生/格式化）。
+ * - 用户消息随时可发（包括助手还在生成时），不再因 streaming 被挡住；
+ * - 一个 turn 可以有 0..N 条助手气泡，按 messageId 区分；
+ * - 服务端 `chat.accepted` 给出 turnId 与 userMessageIds；不再靠首个 delta 才知道 turnId。
  */
 import type { WsErrorEvent, WsPhase } from "../../api/wsClient";
 
@@ -16,10 +17,12 @@ export interface ChatMessage {
   text: string;
   status: ChatMessageStatus;
   createdAt: number;
-  /** 服务端回合 ID；首个 chat.delta 前为 null */
+  /** 服务端回合 ID；用户消息在 chat.accepted 回填，助手气泡来自 delta */
   turnId: string | null;
-  /** chat.done 给出的助手消息 ID */
+  /** 助手气泡的服务端消息 ID；用户消息在 chat.accepted 回填 */
   messageId: string | null;
+  /** 助手气泡在本轮里的序号（0 起）；用户消息为 null */
+  bubbleIndex: number | null;
   toolCalls: Record<string, unknown>[];
   /** chat.done 的上游 finish_reason；length 表示被截断 */
   finishReason: string | null;
@@ -28,10 +31,10 @@ export interface ChatMessage {
 }
 
 export interface BeginTurn {
-  assistantId: string;
+  userId: string;
 }
 
-export interface RetryTurn extends BeginTurn {
+export interface RetryTurn {
   text: string;
 }
 
@@ -42,19 +45,27 @@ export interface ToolActivity {
   state: string;
 }
 
+export interface TurnFinishInfo {
+  messageId: string;
+  messageIds?: string[];
+  toolCalls: Record<string, unknown>[];
+  finishReason?: string | null;
+}
+
 /** store 的纯数据字段。 */
 export interface ChatDataState {
   messages: ChatMessage[];
   /** WS 连接阶段，用于显示「已连接 / 重连中」 */
   phase: WsPhase;
+  /** 正在生成（或已接受）的回合；等 accepted 前为 null */
   activeTurnId: string | null;
-  /** 已发出 chat.send 但还没收到首个 delta（此时没有 turnId，不能按协议精确取消） */
+  /** 消息已发、当前批次的 chat.accepted 还没到 */
   awaitingFirstDelta: boolean;
-  /** 用户已点停止：拿到 turnId 后由 runtime 补发 chat.cancel */
+  /** 用户已点停止；拿到 accepted/turnId 后由 runtime 补发 chat.cancel */
   cancelRequested: boolean;
-  /** 当前是否有进行中的助手回合 */
+  /** 是否有回复在等待/进行中（用户仍可继续发消息） */
   streaming: boolean;
-  /** 最近一次需要展示的错误（可读文案由 wsClient 的 describeWsError 提供） */
+  /** 最近一次需要展示的错误 */
   error: WsErrorEvent | null;
   /** 非错误提示，例如“已取消本轮回复” */
   notice: string | null;
@@ -68,18 +79,17 @@ export interface ChatDataState {
   counter: number;
 }
 
-/** store 的动作签名（动作名与拆分前保持一致）。 */
+/** store 的动作签名。 */
 export interface ChatActions {
   setPhase(phase: WsPhase): void;
   beginTurn(text: string): BeginTurn | null;
   retryBegin(): RetryTurn | null;
-  attachTurn(turnId: string): void;
-  applyDelta(turnId: string, chunk: string): void;
+  /** chat.accepted：回填本批用户消息的 turnId/messageId，并记下当前 turn */
+  attachTurn(turnId: string, userMessageIds?: string[]): void;
+  /** 助手气泡增量：同一 messageId 追加，不同 messageId 新开气泡 */
+  applyDelta(turnId: string, messageId: string, index: number, chunk: string): void;
   noteToolStatus(turnId: string, tool: string, state: string): void;
-  finishTurn(
-    turnId: string,
-    info: { messageId: string; toolCalls: Record<string, unknown>[]; finishReason?: string | null },
-  ): void;
+  finishTurn(turnId: string, info: TurnFinishInfo): void;
   failCurrentTurn(error: WsErrorEvent): void;
   cancelCurrentTurn(): void;
   noteCancelled(): void;

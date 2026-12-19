@@ -6,7 +6,7 @@
  * 只校验产物是否最新：npm run check:protocol-types（不一致时非零退出，CI 用）
  *
  * 本文件只含「类型 + 运行时 schema 描述」；sendMessage / parseIncoming 等手写入口在 ./protocol.ts。
- * 覆盖 17 条消息：C→S 9 条、S→C 8 条。
+ * 覆盖 18 条消息：C→S 9 条、S→C 9 条。
  */
 
 /** 协议版本，来自 schema.json 的 x-protocol-version。 */
@@ -28,8 +28,9 @@ export const CLIENT_TO_SERVER_TYPES = [
   "settings.patch",
 ] as const;
 
-/** S→C 消息类型（8 条）。 */
+/** S→C 消息类型（9 条）。 */
 export const SERVER_TO_CLIENT_TYPES = [
+  "chat.accepted",
   "chat.delta",
   "chat.done",
   "tool.status",
@@ -40,7 +41,7 @@ export const SERVER_TO_CLIENT_TYPES = [
   "error",
 ] as const;
 
-/** 全部消息类型（17 条）。 */
+/** 全部消息类型（18 条）。 */
 export const MESSAGE_TYPES = [
   "session.open",
   "chat.send",
@@ -51,6 +52,7 @@ export const MESSAGE_TYPES = [
   "memory.export",
   "settings.get",
   "settings.patch",
+  "chat.accepted",
   "chat.delta",
   "chat.done",
   "tool.status",
@@ -100,6 +102,29 @@ export interface ActionStartPayload {
   [key: string]: unknown;
 }
 
+export interface ChatAccepted {
+  type: "chat.accepted";
+  payload: ChatAcceptedPayload;
+}
+
+/**
+ * `chat.accepted` 载荷：服务端已把一批用户消息组成一个回合。
+ */
+export interface ChatAcceptedPayload {
+  /**
+   * 回合 ID；本回合后续 delta/done 都带它
+   */
+  turnId: string;
+  /**
+   * 本批用户消息在 messages 表中的 ID，按用户发送顺序
+   */
+  userMessageIds: string[];
+  /**
+   * reply=响应用户消息；proactive=角色主动发起
+   */
+  kind?: "reply" | "proactive";
+}
+
 export interface ChatCancel {
   type: "chat.cancel";
   payload: ChatCancelPayload;
@@ -129,6 +154,14 @@ export interface ChatDeltaPayload {
    */
   turnId: string;
   /**
+   * 本条助手气泡的消息 ID（本轮内唯一）
+   */
+  messageId: string;
+  /**
+   * 本条气泡在本轮内的序号（从 0 起）
+   */
+  index: number;
+  /**
    * 本轮增量文本
    */
   text: string;
@@ -148,9 +181,13 @@ export interface ChatDonePayload {
    */
   turnId: string;
   /**
-   * 本轮助手消息 ID（messages 表主键）
+   * 本轮最后一条助手消息 ID（兼容字段）
    */
   messageId: string;
+  /**
+   * 本轮生成的全部助手消息 ID，按气泡顺序；空回复时为空列表
+   */
+  messageIds: string[];
   /**
    * 本轮工具调用摘要；元素结构 §8 未定义，P0 可为空数组
    */
@@ -379,7 +416,7 @@ export interface WorldSnapshot {
  */
 export type WorldSnapshotPayload = Record<string, unknown>;
 
-/** 全部 17 条消息的判别联合；按 type 收窄 payload。 */
+/** 全部 18 条消息的判别联合；按 type 收窄 payload。 */
 export type ProtocolMessage =
   | SessionOpen
   | ChatSend
@@ -390,6 +427,7 @@ export type ProtocolMessage =
   | MemoryExport
   | SettingsGet
   | SettingsPatch
+  | ChatAccepted
   | ChatDelta
   | ChatDone
   | ToolStatus
@@ -401,7 +439,7 @@ export type ProtocolMessage =
 
 /** 客户端 → 服务端消息（9 条）。 */
 export type ClientMessage = Extract<ProtocolMessage, { type: ClientMessageType }>;
-/** 服务端 → 客户端消息（8 条）。 */
+/** 服务端 → 客户端消息（9 条）。 */
 export type ServerMessage = Extract<ProtocolMessage, { type: ServerMessageType }>;
 
 /** 按 type 取出对应消息类型（判别联合的辅助类型）。 */
@@ -485,6 +523,35 @@ export const PROTOCOL_DEFS: Readonly<Record<string, ProtocolSchemaNode>> = {
     },
     additionalProperties: true,
   },
+  ChatAcceptedPayload: {
+    kind: "object",
+    properties: {
+      turnId: {
+        required: true,
+        schema: {
+          kind: "string",
+          minLength: 1,
+        },
+      },
+      userMessageIds: {
+        required: true,
+        schema: {
+          kind: "array",
+          items: {
+            kind: "string",
+          },
+        },
+      },
+      kind: {
+        required: false,
+        schema: {
+          kind: "enum",
+          values: ["reply", "proactive"],
+        },
+      },
+    },
+    additionalProperties: false,
+  },
   ChatCancelPayload: {
     kind: "object",
     properties: {
@@ -506,6 +573,20 @@ export const PROTOCOL_DEFS: Readonly<Record<string, ProtocolSchemaNode>> = {
         schema: {
           kind: "string",
           minLength: 1,
+        },
+      },
+      messageId: {
+        required: true,
+        schema: {
+          kind: "string",
+          minLength: 1,
+        },
+      },
+      index: {
+        required: true,
+        schema: {
+          kind: "integer",
+          minimum: 0,
         },
       },
       text: {
@@ -532,6 +613,15 @@ export const PROTOCOL_DEFS: Readonly<Record<string, ProtocolSchemaNode>> = {
         schema: {
           kind: "string",
           minLength: 1,
+        },
+      },
+      messageIds: {
+        required: true,
+        schema: {
+          kind: "array",
+          items: {
+            kind: "string",
+          },
         },
       },
       toolCalls: {
@@ -940,6 +1030,17 @@ export const PROTOCOL_MESSAGES: readonly ProtocolMessageSpec[] = [
     payload: {
       kind: "ref",
       target: "SettingsPatchPayload",
+    },
+    envelopeKeys: ["payload", "type"],
+    envelopeRequired: ["payload", "type"],
+    envelopeAdditionalProperties: false,
+  },
+  {
+    type: "chat.accepted",
+    direction: "serverToClient",
+    payload: {
+      kind: "ref",
+      target: "ChatAcceptedPayload",
     },
     envelopeKeys: ["payload", "type"],
     envelopeRequired: ["payload", "type"],

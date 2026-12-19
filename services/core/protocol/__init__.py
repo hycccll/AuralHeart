@@ -68,6 +68,8 @@ from protocol.registry import (
 from protocol.s2c import (
     ActionStart,
     ActionStartPayload,
+    ChatAccepted,
+    ChatAcceptedPayload,
     ChatDelta,
     ChatDeltaPayload,
     ChatDone,
@@ -102,6 +104,8 @@ __all__ = [
     "ActionStartPayload",
     "ChatCancel",
     "ChatCancelPayload",
+    "ChatAccepted",
+    "ChatAcceptedPayload",
     "ChatDelta",
     "ChatDeltaPayload",
     "ChatDone",

@@ -17,14 +17,31 @@ class ChatDeltaPayload(ProtocolModel):
     """`chat.delta` 载荷。"""
 
     turnId: str = Field(min_length=1, description="回合 ID")
+    messageId: str = Field(min_length=1, description="本条助手气泡的消息 ID（本轮内唯一）")
+    index: int = Field(ge=0, description="本条气泡在本轮内的序号（从 0 起）")
     text: str = Field(description="本轮增量文本")
+
+
+class ChatAcceptedPayload(ProtocolModel):
+    """`chat.accepted` 载荷：服务端已把一批用户消息组成一个回合。"""
+
+    turnId: str = Field(min_length=1, description="回合 ID；本回合后续 delta/done 都带它")
+    userMessageIds: list[str] = Field(
+        description="本批用户消息在 messages 表中的 ID，按用户发送顺序"
+    )
+    kind: Literal["reply", "proactive"] = Field(
+        default="reply", description="reply=响应用户消息；proactive=角色主动发起"
+    )
 
 
 class ChatDonePayload(ProtocolModel):
     """`chat.done` 载荷。"""
 
     turnId: str = Field(min_length=1, description="回合 ID")
-    messageId: str = Field(min_length=1, description="本轮助手消息 ID（messages 表主键）")
+    messageId: str = Field(min_length=1, description="本轮最后一条助手消息 ID（兼容字段）")
+    messageIds: list[str] = Field(
+        description="本轮生成的全部助手消息 ID，按气泡顺序；空回复时为空列表"
+    )
     toolCalls: list[dict[str, Any]] = Field(
         description="本轮工具调用摘要；元素结构 §8 未定义，P0 可为空数组"
     )
@@ -116,6 +133,11 @@ class ChatDelta(ServerToClientMessage):
     payload: ChatDeltaPayload
 
 
+class ChatAccepted(ServerToClientMessage):
+    type: Literal["chat.accepted"]
+    payload: ChatAcceptedPayload
+
+
 class ChatDone(ServerToClientMessage):
     type: Literal["chat.done"]
     payload: ChatDonePayload
@@ -152,6 +174,7 @@ class ErrorMessage(ServerToClientMessage):
 
 
 SERVER_MESSAGE_MODELS: tuple[type[ServerToClientMessage], ...] = (
+    ChatAccepted,
     ChatDelta,
     ChatDone,
     ToolStatus,
@@ -165,7 +188,8 @@ SERVER_MESSAGE_MODELS: tuple[type[ServerToClientMessage], ...] = (
 #: 按 type 判别的 S→C 信封联合，供前端/测试只接受服务端消息时使用。
 #: 静态联合与运行时清单由 ``protocol.__init__`` 导入时校验一致。
 ServerMessageUnion = (
-    ChatDelta
+    ChatAccepted
+    | ChatDelta
     | ChatDone
     | ToolStatus
     | EmotionUpdate

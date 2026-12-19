@@ -9,6 +9,7 @@ import {
   type ChatWsHandlers,
   type WsCloseEvent,
   type WsDeltaEvent,
+  type WsAcceptedEvent,
   type WsDoneEvent,
   type WsErrorEvent,
   type WsInterruptedEvent,
@@ -147,6 +148,35 @@ describe("握手与连接状态", () => {
 });
 
 describe("流式回调", () => {
+  it("chat.accepted 先回调批次；不同 messageId 的 delta 各自累计", () => {
+    const accepted: WsAcceptedEvent[] = [];
+    const deltas: WsDeltaEvent[] = [];
+    const client = makeClient({
+      onAccepted: (event) => accepted.push(event),
+      onDelta: (event) => deltas.push(event),
+    });
+    const socket = connectAndOpen(client);
+
+    socket.receive({
+      type: "chat.accepted",
+      payload: { turnId: "turn-1", userMessageIds: ["u-1", "u-2"] },
+    });
+    socket.receive({
+      type: "chat.delta",
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "第一句" },
+    });
+    socket.receive({
+      type: "chat.delta",
+      payload: { turnId: "turn-1", messageId: "msg-2", index: 1, text: "第二句" },
+    });
+
+    expect(accepted).toEqual([{ turnId: "turn-1", userMessageIds: ["u-1", "u-2"], kind: "reply" }]);
+    expect(deltas.map((event) => [event.messageId, event.index, event.text])).toEqual([
+      ["msg-1", 0, "第一句"],
+      ["msg-2", 1, "第二句"],
+    ]);
+  });
+
   it("同一 turnId 的 delta 按到达顺序拼接", () => {
     const deltas: WsDeltaEvent[] = [];
     const client = makeClient({ onDelta: (event) => deltas.push(event) });
@@ -155,24 +185,24 @@ describe("流式回调", () => {
     // 服务端在信封顶层附 traceId（不在 schema 内），客户端必须先摘掉再解析。
     socket.receive({
       type: "chat.delta",
-      payload: { turnId: "turn-1", text: "你" },
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "你" },
       traceId: "t1",
     });
     socket.receive({
       type: "chat.delta",
-      payload: { turnId: "turn-1", text: "好" },
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "好" },
       traceId: "t2",
     });
     socket.receive({
       type: "chat.delta",
-      payload: { turnId: "turn-2", text: "啊" },
+      payload: { turnId: "turn-2", messageId: "msg-2", index: 0, text: "啊" },
       traceId: "t3",
     });
 
     expect(deltas).toEqual([
-      { turnId: "turn-1", chunk: "你", text: "你" },
-      { turnId: "turn-1", chunk: "好", text: "你好" },
-      { turnId: "turn-2", chunk: "啊", text: "啊" },
+      { turnId: "turn-1", messageId: "msg-1", index: 0, chunk: "你", text: "你" },
+      { turnId: "turn-1", messageId: "msg-1", index: 0, chunk: "好", text: "你好" },
+      { turnId: "turn-2", messageId: "msg-2", index: 0, chunk: "啊", text: "啊" },
     ]);
     expect(client.getTurnText("turn-1")).toBe("你好");
     expect(client.getTurnText("turn-2")).toBe("啊");
@@ -183,22 +213,30 @@ describe("流式回调", () => {
     const client = makeClient({ onDone: (event) => dones.push(event) });
     const socket = connectAndOpen(client);
 
-    socket.receive({ type: "chat.delta", payload: { turnId: "turn-1", text: "早" } });
+    socket.receive({
+      type: "chat.delta",
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "早" },
+    });
     socket.receive({
       type: "chat.done",
       payload: {
         turnId: "turn-1",
         messageId: "msg-1",
+        messageIds: ["msg-1"],
         toolCalls: [{ name: "memory.search" }],
       },
     });
     // 后端可能省略 finishReason（None 时省略），客户端归一为 null。
-    socket.receive({ type: "chat.delta", payload: { turnId: "turn-2", text: "长" } });
+    socket.receive({
+      type: "chat.delta",
+      payload: { turnId: "turn-2", messageId: "msg-2", index: 0, text: "长" },
+    });
     socket.receive({
       type: "chat.done",
       payload: {
         turnId: "turn-2",
         messageId: "msg-2",
+        messageIds: ["msg-2"],
         toolCalls: [],
         finishReason: "length",
       },
@@ -208,6 +246,7 @@ describe("流式回调", () => {
       {
         turnId: "turn-1",
         messageId: "msg-1",
+        messageIds: ["msg-1"],
         toolCalls: [{ name: "memory.search" }],
         text: "早",
         finishReason: null,
@@ -215,6 +254,7 @@ describe("流式回调", () => {
       {
         turnId: "turn-2",
         messageId: "msg-2",
+        messageIds: ["msg-2"],
         toolCalls: [],
         text: "长",
         finishReason: "length",
@@ -299,7 +339,10 @@ describe("取消", () => {
     });
     const socket = connectAndOpen(client);
 
-    socket.receive({ type: "chat.delta", payload: { turnId: "turn-1", text: "一" } });
+    socket.receive({
+      type: "chat.delta",
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "一" },
+    });
     client.cancel("turn-1");
 
     expect(socket.lastSentJson()).toEqual({
@@ -308,14 +351,17 @@ describe("取消", () => {
     });
 
     // 取消后仍在途的 delta：不再累积。
-    socket.receive({ type: "chat.delta", payload: { turnId: "turn-1", text: "二" } });
+    socket.receive({
+      type: "chat.delta",
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "二" },
+    });
     expect(client.getTurnText("turn-1")).toBe("一");
     expect(deltas.map((event) => event.text)).toEqual(["一"]);
 
     // 取消后仍在途的 done：不再收尾。
     socket.receive({
       type: "chat.done",
-      payload: { turnId: "turn-1", messageId: "msg-1", toolCalls: [] },
+      payload: { turnId: "turn-1", messageId: "msg-1", messageIds: ["msg-1"], toolCalls: [] },
     });
     // 服务端对取消的确认：error(cancelled) 不是致命错误。
     socket.receive({
@@ -385,8 +431,13 @@ describe("错误映射", () => {
     expect(errors[0]).toMatchObject({ code: "protocol_error", severity: "error" });
     expect(client.phase).toBe("open");
 
-    socket.receive({ type: "chat.delta", payload: { turnId: "turn-1", text: "还在" } });
-    expect(deltas).toEqual([{ turnId: "turn-1", chunk: "还在", text: "还在" }]);
+    socket.receive({
+      type: "chat.delta",
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "还在" },
+    });
+    expect(deltas).toEqual([
+      { turnId: "turn-1", messageId: "msg-1", index: 0, chunk: "还在", text: "还在" },
+    ]);
   });
 });
 
@@ -413,7 +464,10 @@ describe("自动重连", () => {
     });
 
     const first = connectAndOpen(client);
-    first.receive({ type: "chat.delta", payload: { turnId: "turn-1", text: "在" } });
+    first.receive({
+      type: "chat.delta",
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "在" },
+    });
     expect(opens).toEqual([{ reconnected: false, attempt: 0 }]);
 
     first.serverClose(1006, "network down");
@@ -465,7 +519,10 @@ describe("自动重连", () => {
     });
 
     const socket = connectAndOpen(client);
-    socket.receive({ type: "chat.delta", payload: { turnId: "turn-1", text: "半" } });
+    socket.receive({
+      type: "chat.delta",
+      payload: { turnId: "turn-1", messageId: "msg-1", index: 0, text: "半" },
+    });
 
     client.close();
     expect(client.phase).toBe("closed");

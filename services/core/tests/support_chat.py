@@ -83,7 +83,8 @@ def make_settings(
     tmp_path: Path, *, base_url: str = BASE_URL, model: str = MODEL
 ) -> SettingsService:
     service = SettingsService(Database(tmp_path / "settings.db"))
-    service.patch({"base_url": base_url, "model": model})
+    # 测试不等待真实的 1.2s 聚合窗口；生产默认仍是 1200ms。
+    service.patch({"base_url": base_url, "model": model, "reply_debounce_ms": 0})
     return service
 
 
@@ -129,6 +130,8 @@ def drain_chat(ws: Any, trace_id: str = "trace-chat") -> tuple[list[str], dict[s
         assert message["traceId"] == trace_id, message
         if message["type"] == "chat.delta":
             deltas.append(message["payload"]["text"])
+        elif message["type"] == "chat.accepted":
+            continue
         elif message["type"] == "chat.done":
             return deltas, message["payload"]
         else:
@@ -137,6 +140,8 @@ def drain_chat(ws: Any, trace_id: str = "trace-chat") -> tuple[list[str], dict[s
 
 def expect_error(ws: Any, trace_id: str = "trace-chat") -> dict[str, Any]:
     message = ws.receive_json()
+    while message["type"] == "chat.accepted":
+        message = ws.receive_json()
     assert message["traceId"] == trace_id, message
     assert message["type"] == "error", message
     return message["payload"]

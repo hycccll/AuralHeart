@@ -2,12 +2,13 @@
  * 聊天运行时（F2 / T2-5）：把 `ChatWsClient` 的协议事件翻译成 `chatStore` 动作。
  *
  * 只在 UI 侧持有单例连接；组件卸载不主动断开，切到设置页再回来不会重连。
- * 真实模型链路（backend B1）合入后，这里不需要改：仍是 `chat.send` →
- * `chat.delta`… → `chat.done`。
+ * 流程：`chat.send`（可连发）→ `chat.accepted`（批次成立）→ 多条气泡的 `chat.delta`
+ * → `chat.done`。气泡按 messageId 分别维护 feeling 过滤器。
  */
 import {
   ChatWsClient,
   describeWsError,
+  type WsAcceptedEvent,
   type WsCloseEvent,
   type WsDeltaEvent,
   type WsDoneEvent,
@@ -28,14 +29,14 @@ export const CHAT_CONTEXT_WINDOW_TOKENS = DEFAULT_CONTEXT_WINDOW_TOKENS;
 
 let client: ChatWsClient | null = null;
 let connectInFlight: Promise<void> | null = null;
-/** 每个回合一个过滤器：delta 是增量，必须跨帧保持状态。 */
+/** 每个气泡一个过滤器：delta 是增量，必须跨帧保持状态。 */
 const filters = new Map<string, FeelingBlockFilter>();
 
-function filterFor(turnId: string): FeelingBlockFilter {
-  let filter = filters.get(turnId);
+function filterFor(messageId: string): FeelingBlockFilter {
+  let filter = filters.get(messageId);
   if (!filter) {
     filter = new FeelingBlockFilter();
-    filters.set(turnId, filter);
+    filters.set(messageId, filter);
   }
   return filter;
 }
@@ -48,38 +49,50 @@ function handleClose(event: WsCloseEvent): void {
   useChatStore.getState().setPhase(event.willReconnect ? "reconnecting" : "closed");
 }
 
+function handleAccepted(event: WsAcceptedEvent): void {
+  const store = useChatStore.getState();
+  store.attachTurn(event.turnId, event.userMessageIds);
+  if (store.cancelRequested) {
+    // 极少数“accepted 到之前就点了停止”的情况：拿到 turnId 立刻补发 chat.cancel。
+    try {
+      client?.cancel(event.turnId);
+    } catch {
+      // 连接已断：服务端会按断线清理回合。
+    }
+  }
+}
+
 function handleDelta(event: WsDeltaEvent): void {
   const store = useChatStore.getState();
   if (store.cancelRequested) {
-    // 取消时还不知道 turnId（chat.send 无 ack）：拿到首个 delta 后补发 chat.cancel。
-    if (store.activeTurnId === null) {
-      store.attachTurn(event.turnId);
-      try {
-        client?.cancel(event.turnId);
-      } catch {
-        // 连接已断：服务端会按断线清理回合，无需再发。
-      }
-    }
     return;
   }
-  const visible = filterFor(event.turnId).push(event.chunk);
-  store.applyDelta(event.turnId, visible);
+  const visible = filterFor(event.messageId).push(event.chunk);
+  store.applyDelta(event.turnId, event.messageId, event.index, visible);
 }
 
 function handleDone(event: WsDoneEvent): void {
-  const filter = filters.get(event.turnId);
-  const tail = filter ? filter.finish() : "";
-  filters.delete(event.turnId);
   const store = useChatStore.getState();
+  const tails: { messageId: string; index: number; text: string }[] = [];
+  for (const messageId of event.messageIds) {
+    const filter = filters.get(messageId);
+    const tail = filter ? filter.finish() : "";
+    filters.delete(messageId);
+    if (tail.length > 0) {
+      const bubble = store.messages.find((message) => message.messageId === messageId);
+      tails.push({ messageId, index: bubble?.bubbleIndex ?? 0, text: tail });
+    }
+  }
   if (store.cancelRequested) {
     store.noteCancelled();
     return;
   }
-  if (tail.length > 0) {
-    store.applyDelta(event.turnId, tail);
+  for (const tail of tails) {
+    useChatStore.getState().applyDelta(event.turnId, tail.messageId, tail.index, tail.text);
   }
-  store.finishTurn(event.turnId, {
+  useChatStore.getState().finishTurn(event.turnId, {
     messageId: event.messageId,
+    messageIds: event.messageIds,
     toolCalls: event.toolCalls,
     finishReason: event.finishReason,
   });
@@ -102,6 +115,7 @@ function handleError(event: WsErrorEvent): void {
   const store = useChatStore.getState();
   if (event.code === "cancelled") {
     // 取消不是错误：只提示，不弹错误横幅、不覆盖新一轮回合。
+    filters.clear();
     store.noteCancelled();
     return;
   }
@@ -110,6 +124,7 @@ function handleError(event: WsErrorEvent): void {
     store.setPhase("reconnecting");
     return;
   }
+  filters.clear();
   store.failCurrentTurn(event);
 }
 
@@ -149,6 +164,7 @@ async function openChatClient(): Promise<void> {
     handlers: {
       onOpen: handleOpen,
       onClose: handleClose,
+      onAccepted: handleAccepted,
       onDelta: handleDelta,
       onDone: handleDone,
       onInterrupted: handleInterrupt,

@@ -35,6 +35,10 @@ export interface WsCloseEvent {
 
 export interface WsDeltaEvent {
   turnId: string;
+  /** 本条气泡的服务端消息 ID（同一个 turn 内可有多条） */
+  messageId: string;
+  /** 本条气泡在 turn 内的序号（从 0 起） */
+  index: number;
   /** 本帧增量 */
   chunk: string;
   /** 该 turn 到本帧为止的累积文本 */
@@ -44,11 +48,18 @@ export interface WsDeltaEvent {
 export interface WsDoneEvent {
   turnId: string;
   messageId: string;
+  messageIds: string[];
   toolCalls: Record<string, unknown>[];
   /** 本轮累积文本（取消后不会再有 done） */
   text: string;
   /** 上游 finish_reason（stop/length/…）；后端未提供时为 null */
   finishReason: string | null;
+}
+
+export interface WsAcceptedEvent {
+  turnId: string;
+  userMessageIds: string[];
+  kind: "reply" | "proactive";
 }
 
 export interface WsToolStatusEvent {
@@ -71,6 +82,7 @@ export interface ChatWsHandlers {
   onOpen?: (event: WsOpenEvent) => void;
   onClose?: (event: WsCloseEvent) => void;
   onDelta?: (event: WsDeltaEvent) => void;
+  onAccepted?: (event: WsAcceptedEvent) => void;
   onDone?: (event: WsDoneEvent) => void;
   onToolStatus?: (event: WsToolStatusEvent) => void;
   onEmotion?: (event: EmotionUpdatePayload) => void;
@@ -82,7 +94,11 @@ export interface ChatWsHandlers {
 
 /** 按 turnId 累积的文本；`cancelled` 后不再追加。 */
 export interface TurnState {
+  /** 整轮累计文本（用于中断事件等） */
   text: string;
+  /** 当前气泡的累计文本（换 messageId 时清零） */
+  bubbleText: string;
+  messageId: string | null;
   cancelled: boolean;
 }
 
@@ -185,18 +201,39 @@ export function dispatchServerMessage(sink: DispatchSink, message: ServerMessage
   handlers.onMessage?.(message);
 
   switch (message.type) {
+    case "chat.accepted": {
+      const payload = message.payload;
+      handlers.onAccepted?.({
+        turnId: payload.turnId,
+        userMessageIds: payload.userMessageIds,
+        kind: payload.kind ?? "reply",
+      });
+      return;
+    }
     case "chat.delta": {
       const payload = message.payload;
-      const turn = turns.get(payload.turnId) ?? { text: "", cancelled: false };
+      const turn = turns.get(payload.turnId) ?? {
+        text: "",
+        bubbleText: "",
+        messageId: null,
+        cancelled: false,
+      };
       if (turn.cancelled) {
         return;
       }
+      if (turn.messageId !== payload.messageId) {
+        turn.messageId = payload.messageId;
+        turn.bubbleText = "";
+      }
       turn.text += payload.text;
+      turn.bubbleText += payload.text;
       turns.set(payload.turnId, turn);
       handlers.onDelta?.({
         turnId: payload.turnId,
+        messageId: payload.messageId,
+        index: payload.index,
         chunk: payload.text,
-        text: turn.text,
+        text: turn.bubbleText,
       });
       return;
     }
@@ -211,6 +248,7 @@ export function dispatchServerMessage(sink: DispatchSink, message: ServerMessage
       handlers.onDone?.({
         turnId: payload.turnId,
         messageId: payload.messageId,
+        messageIds: payload.messageIds,
         toolCalls: payload.toolCalls,
         text: turn?.text ?? "",
         finishReason: payload.finishReason ?? null,

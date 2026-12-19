@@ -58,7 +58,13 @@ def split_text(text: str, max_chunks: int) -> list[str]:
 def echo_runtime(tmp_path: Path, *, chunk_delay: float = 0.0) -> ChatRuntime:
     """构造真实 ChatRuntime，但 provider 用回显替身（不碰网络）。"""
     service = SettingsService(Database(tmp_path / "settings.db"))
-    service.patch({"base_url": "http://127.0.0.1:8080/v1", "model": "test-model"})
+    service.patch(
+        {
+            "base_url": "http://127.0.0.1:8080/v1",
+            "model": "test-model",
+            "reply_debounce_ms": 0,
+        }
+    )
     return ChatRuntime(
         service,
         provider_factory=lambda _config: EchoProvider(chunk_delay=chunk_delay),
@@ -93,6 +99,8 @@ def start_chat(ws: Any, text: str, trace_id: str = "trace-chat") -> None:
 
 def expect_error(ws: Any, trace_id: str, code: str) -> dict[str, Any]:
     message = ws.receive_json()
+    while message["type"] == "chat.accepted":
+        message = ws.receive_json()
     assert message["type"] == "error", message
     assert message["traceId"] == trace_id
     payload = message["payload"]
@@ -110,6 +118,8 @@ def drain_chat(ws: Any, trace_id: str | None = None) -> tuple[list[dict[str, Any
         msg_type = message["type"]
         if msg_type == "chat.delta":
             deltas.append(message["payload"])
+        elif msg_type == "chat.accepted":
+            continue
         elif msg_type == "chat.done":
             return deltas, message["payload"]
         else:

@@ -8,15 +8,22 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
 from context.assembler import ContextAssembler
+from emotion.person import PersonState
 from memory.db import Database
 from memory.sessions import ConversationStore
 from providers.sse import ModelChunk
 from session.chat import PROACTIVE_IDLE_NUDGE, ChatRuntime
-from session.proactive import ProactiveSettings, evaluate_idle_proactive, in_quiet_hours
+from session.proactive import (
+    ProactiveSettings,
+    evaluate_idle_proactive,
+    in_quiet_hours,
+    relationship_gate,
+)
 from tests import support_chat
 
 
@@ -78,6 +85,46 @@ def test_quiet_hours_wraps_midnight_and_can_be_disabled() -> None:
     # NOW 是 UTC 12:00；用 UTC 时区推进的 now 不保证落在本地安静时段，直接测纯函数更稳。
     assert in_quiet_hours(NOW.time(), "23:00", "08:00") is False
     assert quiet.quiet_start == "23:00"
+
+
+def test_relationship_gate_multiplies_idle_and_blocks_low_trust_or_boundary() -> None:
+    assert relationship_gate(PersonState(trust=0.1, attachment=0.5, boundary_comfort=0.5)) == (
+        1.0,
+        "low_trust",
+    )
+    assert relationship_gate(PersonState(trust=0.5, boundary_comfort=0.2))[1] == (
+        "low_boundary_comfort"
+    )
+    assert relationship_gate(PersonState())[0] == pytest.approx(1.5)  # trust .3 < .4
+    assert relationship_gate(PersonState(trust=0.5, attachment=0.2))[0] == pytest.approx(1.25)
+    assert relationship_gate(PersonState(trust=0.5, boundary_comfort=0.4))[0] == pytest.approx(1.5)
+    assert relationship_gate(PersonState(trust=0.5, loss=0.5))[0] == pytest.approx(1.25)
+    high = PersonState(trust=0.8, attachment=0.8, boundary_comfort=0.6)
+    assert relationship_gate(high, "欣慰")[0] == pytest.approx(0.85)
+    assert relationship_gate(high, "悲伤")[0] == pytest.approx(1.25)
+    assert relationship_gate(high, "平静")[0] == pytest.approx(0.85)
+
+
+def test_relationship_modulation_comes_after_hard_limits() -> None:
+    low = PersonState(trust=0.1, attachment=0.5, boundary_comfort=0.5)
+    assert _eval(NOW, _settings(), person=low) == (False, "low_trust")
+    assert _eval(NOW, _settings(), person=low, sent_today=2) == (False, "daily_limit")
+    assert _eval(NOW, _settings(), person=low, latest_role="user") == (False, "last_not_assistant")
+
+    high = PersonState(trust=0.8, attachment=0.8, boundary_comfort=0.6)
+    last_user = NOW - timedelta(minutes=200)
+    assert _eval(NOW, _settings(), last_user_at=last_user, person=high, last_emotion="欣慰") == (
+        True,
+        "due",
+    )
+    assert _eval(NOW, _settings(), last_user_at=last_user, person=high, last_emotion="悲伤") == (
+        False,
+        "relationship_not_idle",
+    )
+    assert _eval(NOW, _settings(), last_user_at=last_user, person=PersonState()) == (
+        False,
+        "relationship_not_idle",
+    )
 
 
 class _RecordingProvider:

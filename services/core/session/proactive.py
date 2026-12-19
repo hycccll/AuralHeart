@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
+from emotion.person import PersonState, emotion_family
 from protocol import ChatAccepted, ChatAcceptedPayload
 from session.chat_worker import ensure_chat_worker
 from session.protocol_io import new_trace_id
@@ -68,6 +69,36 @@ def in_quiet_hours(local_time: time, start: str, end: str) -> bool:
     return local_time >= start_at or local_time < end_at
 
 
+def relationship_gate(
+    person: PersonState, last_emotion: str | None = None
+) -> tuple[float, str | None]:
+    """关系/情绪调制：返回 idle 门槛乘数；第二个值非 None 表示不发（软闸）。"""
+    if person.trust < 0.2:
+        return 1.0, "low_trust"
+    if person.boundary_comfort < 0.3:
+        return 1.0, "low_boundary_comfort"
+    multiplier = 1.0
+    if person.trust < 0.4:
+        multiplier = max(multiplier, 1.5)
+    if person.attachment < 0.25:
+        multiplier = max(multiplier, 1.25)
+    if person.boundary_comfort < 0.45:
+        multiplier = max(multiplier, 1.5)
+    if person.loss > 0.35:
+        multiplier = max(multiplier, 1.25)
+    family = emotion_family(last_emotion or "")
+    if family in ("sad", "fear", "anger"):
+        multiplier = max(multiplier, 1.25)
+    elif (
+        family in ("positive", "trust", "calm")
+        and person.trust >= 0.7
+        and person.attachment >= 0.6
+        and person.boundary_comfort >= 0.45
+    ):
+        multiplier = min(multiplier, 0.85)
+    return multiplier, None
+
+
 def evaluate_idle_proactive(
     *,
     now: datetime,
@@ -77,14 +108,14 @@ def evaluate_idle_proactive(
     sent_today: int,
     latest_role: str | None,
     latest_proactive: bool,
+    person: PersonState | None = None,
+    last_emotion: str | None = None,
 ) -> tuple[bool, str]:
     """纯策略判断；返回 (可否发送, 原因)。硬上限先于任何别的东西。"""
     if not settings.enabled:
         return False, "disabled"
     if last_user_at is None:
         return False, "no_history"
-    if now - last_user_at < timedelta(minutes=settings.idle_minutes):
-        return False, "not_idle"
     if latest_role != "assistant":
         return False, "last_not_assistant"
     if latest_proactive:
@@ -99,6 +130,14 @@ def evaluate_idle_proactive(
         now.astimezone().time().replace(tzinfo=None), settings.quiet_start, settings.quiet_end
     ):
         return False, "quiet_hours"
+    effective_idle = float(settings.idle_minutes)
+    if person is not None:
+        multiplier, blocked = relationship_gate(person, last_emotion)
+        if blocked is not None:
+            return False, blocked
+        effective_idle = settings.idle_minutes * multiplier
+    if now - last_user_at < timedelta(minutes=effective_idle):
+        return False, ("relationship_not_idle" if person is not None else "not_idle")
     return True, "due"
 
 
@@ -180,6 +219,13 @@ class ProactiveService:
             sent_today = conversations.count_proactive_since(
                 character_id, midnight.astimezone(UTC).isoformat()
             )
+            person_store = self.runtime.person_store
+            person = person_store.get(character_id) if person_store is not None else None
+            last_emotion: str | None = None
+            if person_store is not None:
+                history = person_store.history(character_id, limit=1)
+                if history:
+                    last_emotion = str(history[0].get("cause") or "") or None
             allowed, reason = evaluate_idle_proactive(
                 now=current,
                 settings=settings,
@@ -190,6 +236,8 @@ class ProactiveService:
                 sent_today=sent_today,
                 latest_role=latest.role,
                 latest_proactive=latest.proactive,
+                person=person,
+                last_emotion=last_emotion,
             )
             if not allowed:
                 logger.debug("主动消息未发送 character=%s reason=%s", character_id, reason)

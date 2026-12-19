@@ -66,6 +66,16 @@ def render_tone(person: PersonState) -> str:
     return f"【关系语气】{trust_line}{attachment_line}"
 
 
+def render_person_snapshot(person: PersonState) -> str:
+    """L2：六维关系状态的数值化短快照（不代替 L1 的语气规则）。"""
+    return (
+        "【关系快照】"
+        f"信任 {person.trust:.2f} · 依恋 {person.attachment:.2f} · "
+        f"熟悉 {person.familiarity:.2f} · 失落 {person.loss:.2f} · "
+        f"重视 {person.significance:.2f} · 边界舒适 {person.boundary_comfort:.2f}"
+    )
+
+
 _L3_HEADER = (
     "【可参考的记忆】（来源标记：remembered_fact=你确实记得；"
     "reconstructed_detail=记忆有些模糊，只能用“我好像记得/大概”这类不确定说法；"
@@ -164,6 +174,7 @@ class ContextAssembler:
         persona = self._persona
         if person is not None:
             persona = f"{persona}\n{render_tone(person)}"
+        person_text = render_person_snapshot(person) if person is not None else None
         memory_lines = [render_candidate(candidate) for candidate in candidates]
         memory_text = f"{_L3_HEADER}\n" + "\n".join(memory_lines) if memory_lines else None
 
@@ -197,6 +208,8 @@ class ContextAssembler:
 
         def compose() -> list[dict[str, object]]:
             messages: list[dict[str, object]] = [{"role": "system", "content": persona}]
+            if person_text is not None:
+                messages.append({"role": "system", "content": person_text})
             if memory_text is not None:
                 messages.append({"role": "system", "content": memory_text})
             messages.extend(history_messages())
@@ -252,6 +265,11 @@ class ContextAssembler:
             "totalTokens": total,
             "layers": {
                 "persona": estimate_message_tokens({"role": "system", "content": persona}),
+                "person": (
+                    estimate_message_tokens({"role": "system", "content": person_text})
+                    if person_text is not None
+                    else 0
+                ),
                 "memory": (
                     estimate_message_tokens({"role": "system", "content": memory_text})
                     if memory_text is not None

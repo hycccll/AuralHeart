@@ -5,7 +5,12 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from context.assembler import DEFAULT_PERSONA, ContextAssembler, render_tone
+from context.assembler import (
+    DEFAULT_PERSONA,
+    ContextAssembler,
+    render_person_snapshot,
+    render_tone,
+)
 from emotion.person import PersonState
 from memory.db import Database
 from memory.sessions import ConversationStore
@@ -43,3 +48,40 @@ def test_assembler_appends_tone_to_l1_only_when_person_given(tmp_path: Path) -> 
     assert "【关系语气】" in high_content
     assert "亲近" in high_content and "依恋" in high_content
     assert high_tokens > base_tokens
+
+
+def test_assembler_adds_l2_snapshot_only_when_person_given(tmp_path: Path) -> None:
+    conversations = ConversationStore(Database(tmp_path / "context2.db"))
+    assembler = ContextAssembler(conversations)
+    without = asyncio.run(assembler.build("s1", "你好"))
+    with_person = asyncio.run(
+        assembler.build(
+            "s1",
+            "你好",
+            person=PersonState(
+                trust=0.8,
+                attachment=0.8,
+                familiarity=0.6,
+                loss=0.1,
+                significance=0.7,
+                boundary_comfort=0.9,
+            ),
+        )
+    )
+
+    assert all("【关系快照】" not in str(message["content"]) for message in without.messages)
+    assert with_person.messages[1]["role"] == "system"
+    snapshot = str(with_person.messages[1]["content"])
+    assert snapshot == render_person_snapshot(
+        PersonState(
+            trust=0.8,
+            attachment=0.8,
+            familiarity=0.6,
+            loss=0.1,
+            significance=0.7,
+            boundary_comfort=0.9,
+        )
+    )
+    for label in ("信任 0.80", "依恋 0.80", "熟悉 0.60", "失落 0.10", "重视 0.70", "边界舒适 0.90"):
+        assert label in snapshot
+    assert with_person.observation["layers"]["person"] > 0

@@ -3,8 +3,9 @@
 
 只建 P0 实际用到的表与字段：``settings`` 供设置读写；``memories`` 存记忆原文 +
 最小元数据（sessionId/type/sourceTag/createdAt/importance）；``sessions`` /
-``messages`` 只存 L4 需要的会话 id、角色、原文与时间。``person_state`` 只存
-M5-1 实际使用的 trust / attachment。P1 的 memory_meta/world 等表一律不提前建。
+``messages`` 只存 L4 需要的会话 id、角色、原文与时间。``person_state`` 存
+M5-2 的六维 PersonModel，``person_history`` 存每次更新的审计快照。
+P1 的 memory_meta/world 等表一律不提前建。
 
 数据文件位置（只落 I 盘工作区）：
 
@@ -75,12 +76,29 @@ CREATE TABLE IF NOT EXISTS messages (
     proactive  INTEGER NOT NULL DEFAULT 0
 );
 
--- M5-1：最小 PersonModel（只落 trust / attachment 两维，M5-2 再做扩展）。
+-- M5-2：六维 PersonModel；person_history 只追加审计快照。
 CREATE TABLE IF NOT EXISTS person_state (
     session_id TEXT PRIMARY KEY,
     trust      REAL NOT NULL DEFAULT 0.3,
     attachment REAL NOT NULL DEFAULT 0.3,
+    familiarity REAL NOT NULL DEFAULT 0.3,
+    loss       REAL NOT NULL DEFAULT 0.0,
+    significance REAL NOT NULL DEFAULT 0.3,
+    boundary_comfort REAL NOT NULL DEFAULT 0.5,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS person_history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  TEXT NOT NULL,
+    trust       REAL NOT NULL,
+    attachment  REAL NOT NULL,
+    familiarity REAL NOT NULL,
+    loss        REAL NOT NULL,
+    significance REAL NOT NULL,
+    boundary_comfort REAL NOT NULL,
+    cause       TEXT NOT NULL,
+    created_at  TEXT NOT NULL
 );
 """
 
@@ -117,6 +135,13 @@ _MEMORY_COLUMN_MIGRATIONS: dict[str, str] = {
     "recall_count": "INTEGER NOT NULL DEFAULT 0",
 }
 
+_PERSON_COLUMN_MIGRATIONS: dict[str, str] = {
+    "familiarity": "REAL NOT NULL DEFAULT 0.3",
+    "loss": "REAL NOT NULL DEFAULT 0.0",
+    "significance": "REAL NOT NULL DEFAULT 0.3",
+    "boundary_comfort": "REAL NOT NULL DEFAULT 0.5",
+}
+
 
 class Database:
     """最小 SQLite 封装：每次操作新建连接（线程池里调用也安全）。
@@ -148,6 +173,12 @@ class Database:
         for name, ddl in _MEMORY_COLUMN_MIGRATIONS.items():
             if name not in memory_columns:
                 connection.execute(f"ALTER TABLE memories ADD COLUMN {name} {ddl}")
+        person_columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(person_state)")
+        }
+        for name, ddl in _PERSON_COLUMN_MIGRATIONS.items():
+            if name not in person_columns:
+                connection.execute(f"ALTER TABLE person_state ADD COLUMN {name} {ddl}")
         connection.commit()
         return connection
 

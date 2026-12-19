@@ -33,6 +33,10 @@ def _feeling(emotion: str = "joy", **overrides: float) -> Feeling:
 
 def test_default_state_and_validation() -> None:
     assert PersonState() == PersonState(trust=DEFAULT_DIMENSION, attachment=DEFAULT_DIMENSION)
+    assert PersonState().familiarity == pytest.approx(0.3)
+    assert PersonState().loss == 0.0
+    assert PersonState().significance == pytest.approx(0.3)
+    assert PersonState().boundary_comfort == pytest.approx(0.5)
     with pytest.raises(ValueError):
         PersonState(trust=1.1)
     with pytest.raises(ValueError):
@@ -78,7 +82,9 @@ def test_step_never_exceeds_cap_and_values_stay_clamped() -> None:
 
     lowest = project_feeling(PersonState(trust=0.0, attachment=0.0), _feeling("anger"))
     assert lowest.trust == 0.0
-    assert project_feeling(after, _feeling("unknown-emotion")) == after
+    unknown = project_feeling(after, _feeling("unknown-emotion"))
+    assert unknown.trust == after.trust
+    assert unknown.attachment == after.attachment
 
 
 def test_emotion_state_fields_are_protocol_values() -> None:
@@ -92,6 +98,30 @@ def test_emotion_state_fields_are_protocol_values() -> None:
     }
 
 
+def test_six_dimension_rules_cover_familiarity_loss_ema_fields() -> None:
+    before = PersonState(loss=0.2)
+    joyful = project_feeling(before, _feeling("joy"))
+    assert joyful.familiarity > before.familiarity
+    assert joyful.loss < before.loss  # 正向轮：loss 按 0.98 衰减
+    assert joyful.significance > before.significance
+    assert joyful.boundary_comfort > before.boundary_comfort
+
+    sad = project_feeling(PersonState(loss=0.2), _feeling("sadness"))
+    assert sad.loss > 0.2  # sad 的 miss 信号压过衰减
+    assert sad.familiarity > PersonState().familiarity
+    assert all(
+        0.0 <= value <= 1.0
+        for value in (
+            joyful.trust,
+            joyful.attachment,
+            joyful.familiarity,
+            joyful.loss,
+            joyful.significance,
+            joyful.boundary_comfort,
+        )
+    )
+
+
 def test_store_persists_and_survives_restart(tmp_path: Path) -> None:
     db = Database(tmp_path / "person.db")
     store = PersonStore(db)
@@ -102,3 +132,17 @@ def test_store_persists_and_survives_restart(tmp_path: Path) -> None:
     assert restarted.get("s1") == updated
     assert restarted.get("s1").trust > DEFAULT_DIMENSION
     assert restarted.get("s2") == PersonState()
+
+
+def test_store_history_appends_audit_snapshots(tmp_path: Path) -> None:
+    db = Database(tmp_path / "person.db")
+    store = PersonStore(db)
+    first = store.apply("s1", _feeling("joy"))
+    second = store.apply("s1", _feeling("sadness"))
+    history = store.history("s1", limit=10)
+    assert len(history) == 2
+    assert history[0]["trust"] == second.trust
+    assert history[0]["attachment"] == second.attachment
+    assert history[1]["trust"] == first.trust
+    assert history[0]["cause"] == "sadness"
+    assert store.history("s2") == []

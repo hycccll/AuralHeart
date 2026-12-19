@@ -60,6 +60,7 @@ async def converse(
     execute_tool: ToolExecutor,
     *,
     max_tool_rounds: int = MAX_TOOL_ROUNDS,
+    on_reasoning: Callable[[str], None] | None = None,
 ) -> ConversationResult:
     """跑完一次「模型 → 工具 → 模型」对话，返回最终文本。
 
@@ -74,6 +75,8 @@ async def converse(
         text_parts: list[str] = []
         calls: list[ToolCall] = []
         async for chunk in provider.stream(conversation, tools=tools):
+            if chunk.reasoning and on_reasoning is not None:
+                on_reasoning(chunk.reasoning)
             if chunk.text:
                 text_parts.append(chunk.text)
             calls.extend(chunk.tool_calls)
@@ -102,6 +105,8 @@ async def converse(
     # 工具轮次用尽：最后一次显式不带工具，强制模型给出文本收尾。
     final_parts: list[str] = []
     async for chunk in provider.stream(conversation, tools=None):
+        if chunk.reasoning and on_reasoning is not None:
+            on_reasoning(chunk.reasoning)
         if chunk.text:
             final_parts.append(chunk.text)
     if getattr(provider, "last_degraded", False):

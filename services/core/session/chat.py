@@ -24,10 +24,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable, Sequence
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
+from agent.tools import MemoryToolbox, tool_call_payloads
 from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler, ContextOverflowError
 from context.compression import make_model_summarizer
@@ -54,10 +56,13 @@ from protocol import (
     ErrorMessage,
     ErrorPayload,
     Feeling,
+    ToolStatus,
+    ToolStatusPayload,
 )
 from providers.errors import ModelError
 from providers.provider import ModelConfig, ModelProvider
 from providers.sse import ModelChunk
+from providers.tools import SupportsStream, converse
 from session.bubbles import BubbleSplitter
 from session.debug_trace import DebugTraceStore
 from session.protocol_io import new_message_id
@@ -112,6 +117,7 @@ class ChatRuntime:
         assembler: ContextAssembler | None = None,
         person_store: PersonStore | None = None,
         debug: DebugTraceStore | None = None,
+        tools: MemoryToolbox | None = None,
     ) -> None:
         self.settings = settings
         self._provider_factory = provider_factory
@@ -126,6 +132,8 @@ class ChatRuntime:
         self.person_store = person_store
         #: 调试模式内存追踪；只有 settings.debug_enabled 为真时回合才写入。
         self.debug = debug
+        #: 记忆工具白名单；settings.tools_enabled 为真且非 None 时走工具循环。
+        self.tools = tools
 
     def create_provider(self) -> StreamingProvider:
         """按当前设置创建 provider（设置缺失抛 ``SettingsError``）。"""
@@ -179,6 +187,7 @@ async def stream_turn(
     visible_chars = 0
     debug_enabled = False
     debug_trace: dict[str, Any] | None = None
+    tool_call_payload: list[dict[str, str]] = []
     bubbles: list[tuple[str, str]] = []
     current_id: str | None = None
     current_parts: list[str] = []
@@ -210,6 +219,12 @@ async def stream_turn(
             current_parts.append(text)
             visible_chars += len(text)
             await _send_delta(session, turn, current_id, len(bubbles), text)
+
+    def collect_reasoning(text: str) -> None:
+        nonlocal reasoning_chars
+        reasoning_chars += len(text)
+        if debug_enabled:
+            reasoning_parts.append(text)
 
     try:
         provider = runtime.create_provider()
@@ -245,19 +260,71 @@ async def stream_turn(
             observation.get("compressedLayers") if observation else None,
             observation.get("layers") if observation else None,
         )
-        async for chunk in provider.stream(messages):
-            if chunk.finish_reason:
-                finish_reason = chunk.finish_reason
-            if chunk.reasoning:
-                # reasoning 不进正文；仅在 debug 模式保留原文供调试页查看。
-                reasoning_chars += len(chunk.reasoning)
-                if debug_enabled:
-                    reasoning_parts.append(chunk.reasoning)
-            if not chunk.text:
-                continue
-            visible = parser.push(chunk.text)
+        use_tools = current_settings.tools_enabled and runtime.tools is not None
+        if use_tools:
+            toolbox = runtime.tools
+            assert toolbox is not None
+
+            async def send_tool_status(tool_name: str, state: str) -> None:
+                try:
+                    await session.send(
+                        ToolStatus(
+                            type="tool.status",
+                            payload=ToolStatusPayload(
+                                turnId=turn.turn_id, tool=tool_name, state=state
+                            ),
+                        ),
+                        turn.trace_id,
+                    )
+                except Exception:
+                    logger.exception("发送 tool.status 失败（继续回合）")
+
+            async def execute_tool(name: str, arguments: str) -> str:
+                tool_name = toolbox.display_name(name)
+                await send_tool_status(tool_name, "running")
+                try:
+                    result = await asyncio.wait_for(
+                        toolbox.execute(
+                            name,
+                            arguments,
+                            runtime=runtime,
+                            provider=provider,
+                            session_id=session.character_id or "",
+                            context_text="\n".join(user_texts),
+                        ),
+                        timeout=10.0,
+                    )
+                except Exception:
+                    await send_tool_status(tool_name, "failed")
+                    raise
+                await send_tool_status(tool_name, "succeeded")
+                return result
+
+            conversation = await converse(
+                cast(SupportsStream, provider),
+                messages,
+                toolbox.definitions(),
+                execute_tool,
+                on_reasoning=collect_reasoning,
+            )
+            tool_call_payload = tool_call_payloads(conversation.tool_calls)
+            if debug_enabled and debug_trace is not None:
+                debug_trace["toolCalls"] = tool_call_payload
+            visible = parser.push(conversation.text)
             if visible:
                 await feed(splitter.push(visible))
+        else:
+            async for chunk in provider.stream(messages):
+                if chunk.finish_reason:
+                    finish_reason = chunk.finish_reason
+                if chunk.reasoning:
+                    # reasoning 不进正文；仅在 debug 模式保留原文供调试页查看。
+                    collect_reasoning(chunk.reasoning)
+                if not chunk.text:
+                    continue
+                visible = parser.push(chunk.text)
+                if visible:
+                    await feed(splitter.push(visible))
         tail = parser.flush()
         if tail:
             await feed(splitter.push(tail))
@@ -274,6 +341,7 @@ async def stream_turn(
                     "bubbles": [text for _message_id, text in bubbles],
                     "feeling": feeling.model_dump() if feeling is not None else None,
                     "finishReason": finish_reason,
+                    "toolCalls": tool_call_payload,
                 }
             )
             runtime.debug.record(debug_trace)
@@ -286,18 +354,20 @@ async def stream_turn(
                     turnId=turn.turn_id,
                     messageId=reply_message_id,
                     messageIds=message_ids,
-                    toolCalls=[],
+                    toolCalls=tool_call_payload,
                     finishReason=finish_reason,
                 ),
             ),
             turn.trace_id,
         )
         logger.info(
-            "chat.done turnId=%s bubbles=%d visibleChars=%d reasoningChars=%d finish=%s",
+            "chat.done turnId=%s bubbles=%d visibleChars=%d reasoningChars=%d "
+            "toolCalls=%d finish=%s",
             turn.turn_id,
             len(bubbles),
             visible_chars,
             reasoning_chars,
+            len(tool_call_payload),
             finish_reason,
         )
         # 用户消息已由 chat_worker 在回合成立时落库；这里只写助手气泡。

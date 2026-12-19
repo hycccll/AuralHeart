@@ -109,6 +109,7 @@ class MemoryRetriever:
         k: int = DEFAULT_TOP_K,
         *,
         now: datetime | None = None,
+        bypass_suppression: bool = False,
     ) -> list[Candidate]:
         """同一 ``session_id`` 内打分、过滤（压制/阈值）并取前 ``k`` 条。"""
         if not query.strip() or k <= 0:
@@ -137,11 +138,11 @@ class MemoryRetriever:
             cue = max(keyword_scores.get(record.id, 0.0), semantic_cue)
             if cue <= 0:
                 continue
-            if is_suppressed(record, current):
+            if not bypass_suppression and is_suppressed(record, current):
                 continue
             score = (
                 r_score(record, cue, current, weights=self.weights)
-                * suppression_multiplier(record, current)
+                * (1.0 if bypass_suppression else suppression_multiplier(record, current))
                 * SOURCE_WEIGHTS.get(record.source_tag, 0.5)
             )
             if score < self.weights.threshold:

@@ -39,6 +39,7 @@ interface DebugTrace {
   bubbles: string[];
   feeling?: Record<string, unknown> | null;
   finishReason?: string | null;
+  toolCalls?: { name: string; arguments: string; result: string }[];
 }
 
 interface DebugTracesResponse {
@@ -275,6 +276,30 @@ export default function DebugView() {
                   </p>
                 )}
               </details>
+
+              {trace.toolCalls && trace.toolCalls.length > 0 ? (
+                <details className="mb-2" open={index === 0}>
+                  <summary className="cursor-pointer text-xs text-glow-300">
+                    工具调用（{trace.toolCalls.length}）
+                  </summary>
+                  <div className="mt-2 space-y-2">
+                    {trace.toolCalls.map((call, callIndex) => (
+                      <div
+                        key={`${trace.turnId}-tool-${callIndex}`}
+                        className="rounded-lg border border-night-800 bg-night-950/70 p-2.5 text-[11px]"
+                      >
+                        <div className="mb-1 text-glow-300">{call.name}</div>
+                        <pre className="whitespace-pre-wrap break-words text-slate-500">
+                          args: {call.arguments}
+                        </pre>
+                        <pre className="mt-1 whitespace-pre-wrap break-words text-slate-400">
+                          result: {call.result}
+                        </pre>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              ) : null}
 
               <details open={index === 0}>
                 <summary className="cursor-pointer text-xs text-glow-300">

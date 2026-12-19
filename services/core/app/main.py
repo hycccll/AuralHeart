@@ -25,6 +25,7 @@ from typing import Any
 from fastapi import FastAPI, WebSocket
 from fastapi.responses import JSONResponse
 
+from agent.tools import MemoryToolbox
 from app import __version__
 from app.cors import add_cors
 from app.debug_api import register_debug_routes
@@ -128,8 +129,9 @@ def create_app(
             assembler=ContextAssembler(conversations),
             person_store=PersonStore(database),
             debug=DebugTraceStore(),
+            tools=MemoryToolbox(store),
         )
-    debug_store = runtime.debug or DebugTraceStore()
+    debug_store = runtime.debug if runtime.debug is not None else DebugTraceStore()
     runtime.debug = debug_store
     app.state.chat_runtime = runtime
     app.state.debug_store = debug_store

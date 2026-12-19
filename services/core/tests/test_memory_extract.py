@@ -27,6 +27,11 @@ def test_greeting_and_command_produce_no_candidates() -> None:
     assert extract_memory_candidates("帮我翻译一下这句话") == []
 
 
+def test_questions_are_not_written_as_facts() -> None:
+    assert extract_memory_candidates("我喜欢喝什么？") == []
+    assert extract_memory_candidates("你还记得我面试的事吗？") == []
+
+
 def test_duplicate_sentences_are_removed_within_turn() -> None:
     candidates = extract_memory_candidates("我叫小明。我叫小明。我最喜欢喝乌龙茶。")
     assert [candidate.content for candidate in candidates] == ["我叫小明", "我最喜欢喝乌龙茶"]

@@ -27,7 +27,7 @@ INTENT_TO_IMPORTANCE: dict[str, float] = {
 MIN_WRITEBACK_IMPORTANCE = 0.5
 MAX_CANDIDATES_PER_TURN = 5
 
-_SENTENCE_BREAK = re.compile(r"[\n。！？!?；;]+")
+_SENTENCE = re.compile(r"[^。！？!?；;\n]+[。！？!?；;]?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,8 +43,14 @@ def extract_memory_candidates(
     """按句拆分 → 意图判断 → 过滤/去重/限条数；不做 I/O。"""
     candidates: list[MemoryCandidate] = []
     seen: set[str] = set()
-    for raw in _SENTENCE_BREAK.split(user_text):
-        content = raw.strip()
+    for raw in _SENTENCE.findall(user_text):
+        piece = raw.strip()
+        if not piece:
+            continue
+        # 问句不是稳定事实（如「我喜欢喝什么？」），不写回。
+        if piece.endswith(("？", "?")):
+            continue
+        content = piece.rstrip("。！!；;，, ").strip()
         if not content:
             continue
         result = classify_intent(content)

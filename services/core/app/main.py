@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.cors import add_cors
+from app.memory_api import register_memory_routes
 from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler
 from memory.db import Database, default_db_path
@@ -83,6 +84,7 @@ def create_app(
     registry: HandlerRegistry | None = None,
     settings_service: SettingsService | None = None,
     chat_runtime: ChatRuntime | None = None,
+    memory_store: MemoryStore | None = None,
 ) -> FastAPI:
     """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表/设置/聊天运行时）。"""
     app = FastAPI(title="聆心 Core", version=__version__, lifespan=lifespan)
@@ -106,9 +108,11 @@ def create_app(
     # T4-7 写回：默认运行时挂一个异步写回队列，chat.done 之后提交、不阻塞回复。
     if chat_runtime is not None:
         runtime = chat_runtime
+        memory_store = memory_store or MemoryStore(Database(default_db_path()))
     else:
         database = Database(default_db_path())
         store = MemoryStore(database)
+        memory_store = memory_store or store
         conversations = ConversationStore(database)
         runtime = ChatRuntime(
             settings,
@@ -118,6 +122,8 @@ def create_app(
             assembler=ContextAssembler(conversations),
         )
     app.state.chat_runtime = runtime
+    app.state.memory_store = memory_store
+    register_memory_routes(app, memory_store)
 
     hub = ConnectionHub()
     endpoint = WebSocketEndpoint(ws_registry, ws_config, runtime, hub=hub)

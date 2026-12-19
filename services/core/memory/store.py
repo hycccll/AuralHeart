@@ -175,6 +175,16 @@ class MemoryStore:
             connection.close()
         return [_row_to_record(row) for row in rows]
 
+    def delete(self, memory_id: str) -> bool:
+        """用户主动删除（管理页/API 二次确认后调用）；不是内容更新，不提供批量/自动删。"""
+        connection = self._database.connect()
+        try:
+            with connection:
+                cursor = connection.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+                return cursor.rowcount > 0
+        finally:
+            connection.close()
+
     def search(self, query: str, session_id: str, k: int = 5) -> list[MemoryRecord]:
         """按关键词/字符重叠做简易相似度召回（同一 session 内，score > 0）。"""
         return [record for record, _score_value in self.search_scored(query, session_id, k)]

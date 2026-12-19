@@ -66,10 +66,21 @@ def test_duplicate_id_is_rejected_and_original_unchanged(tmp_path: Path) -> None
     assert original.content == "她说下周三要去面试"
 
 
-def test_store_has_no_update_or_delete_api() -> None:
-    # 原文 append-only：不提供任何覆盖/删除入口。
+def test_store_has_no_update_api_but_user_delete_exists() -> None:
+    # 原文不可覆盖：不提供 update；删除只给管理页的用户主动操作（需二次确认）。
     assert not hasattr(MemoryStore, "update")
-    assert not hasattr(MemoryStore, "delete")
+    assert hasattr(MemoryStore, "delete")
+
+
+def test_delete_removes_only_requested_memory(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.add(_record(id="mem-1"))
+    store.add(_record(id="mem-2"))
+
+    assert store.delete("mem-1") is True
+    assert store.delete("mem-1") is False
+    assert store.get("mem-1") is None
+    assert store.get("mem-2") is not None
 
 
 def test_record_is_immutable() -> None:

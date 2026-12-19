@@ -3,17 +3,19 @@ import { useEffect, useState } from "react";
 import { connectChat } from "../chat/chatRuntime";
 import ChatView from "../views/ChatView";
 import HomeView from "../views/HomeView";
+import MemoryView from "../views/MemoryView";
 import SettingsView from "../views/SettingsView";
 
-type View = "chat" | "settings" | "status";
+type View = "chat" | "memories" | "settings" | "status";
 
 const NAV: { id: View; label: string }[] = [
   { id: "chat", label: "聊天" },
+  { id: "memories", label: "记忆" },
   { id: "settings", label: "设置" },
   { id: "status", label: "运行状态" },
 ];
 
-/** 应用装配入口：P0 三块界面（聊天 / 设置 / 运行状态），WS 连接在应用级建立。 */
+/** 应用装配入口：聊天 / 记忆 / 设置 / 运行状态；WS 连接在应用级建立。 */
 export default function App() {
   const [view, setView] = useState<View>("chat");
 
@@ -56,6 +58,8 @@ export default function App() {
       <div className="min-h-0 flex-1">
         {view === "chat" ? (
           <ChatView />
+        ) : view === "memories" ? (
+          <MemoryView />
         ) : view === "settings" ? (
           <SettingsView />
         ) : (

@@ -137,7 +137,7 @@ export default function ChatView() {
       return;
     }
     list.scrollTop = list.scrollHeight;
-  }, [messages, streaming]);
+  }, [messages, streaming, dockCollapsed]);
 
   useEffect(() => {
     let cancelled = false;

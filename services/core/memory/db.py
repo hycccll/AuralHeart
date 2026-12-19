@@ -60,6 +60,19 @@ CREATE TABLE IF NOT EXISTS memories (
     recall_count INTEGER NOT NULL DEFAULT 0
 );
 
+-- 第三层记忆：澄音整理的相处摘要（版本化只追加；每个条目带记忆来源 id）。
+CREATE TABLE IF NOT EXISTS memory_summaries (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id    TEXT NOT NULL,
+    version       INTEGER NOT NULL,
+    sections_json TEXT NOT NULL,
+    sources_json  TEXT NOT NULL,
+    model         TEXT NOT NULL,
+    trigger       TEXT NOT NULL DEFAULT 'manual',
+    created_at    TEXT NOT NULL,
+    UNIQUE(session_id, version)
+);
+
 -- T3-3：最少会话/消息表，只服务 L4「最近 N 轮对话」，不建 P1 字段。
 CREATE TABLE IF NOT EXISTS sessions (
     id         TEXT PRIMARY KEY,

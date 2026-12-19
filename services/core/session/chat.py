@@ -43,6 +43,7 @@ from memory.reconstruct import maybe_reconstruct_candidate, reconstruction_neede
 from memory.retrieval import Candidate, MemoryRetriever
 from memory.sessions import ConversationStore
 from memory.store import MemoryRecord, new_memory_id
+from memory.summary import MemorySummaryStore
 from memory.writeback import MemoryWriteback
 from protocol import (
     ChatDelta,
@@ -119,6 +120,7 @@ class ChatRuntime:
         person_store: PersonStore | None = None,
         debug: DebugTraceStore | None = None,
         tools: MemoryToolbox | None = None,
+        summaries: MemorySummaryStore | None = None,
     ) -> None:
         self.settings = settings
         self._provider_factory = provider_factory
@@ -135,6 +137,8 @@ class ChatRuntime:
         self.debug = debug
         #: 记忆工具白名单；settings.tools_enabled 为真且非 None 时走工具循环。
         self.tools = tools
+        #: 第三层「相处摘要」；None 时不注入。
+        self.summaries = summaries
 
     def create_provider(self) -> StreamingProvider:
         """按当前设置创建 provider（设置缺失抛 ``SettingsError``）。"""
@@ -424,6 +428,12 @@ async def _build_messages(
     if runtime.assembler is not None and session_id:
         settings = runtime.settings.snapshot()
         person = runtime.person_store.get(session_id) if runtime.person_store is not None else None
+        summary_text: str | None = None
+        if runtime.summaries is not None:
+            try:
+                summary_text = runtime.summaries.render_latest(session_id)
+            except Exception:
+                logger.exception("读取相处摘要失败，跳过摘要注入")
         assembled = await runtime.assembler.build(
             session_id,
             user_texts,
@@ -433,6 +443,7 @@ async def _build_messages(
             exclude_turn_id=turn_id,
             summarize=make_model_summarizer(provider),
             person=person,
+            summary_text=summary_text,
         )
         assembled_messages = list(assembled.messages)
         if proactive:

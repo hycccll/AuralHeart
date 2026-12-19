@@ -41,6 +41,7 @@ from memory.retrieval import MemoryRetriever
 from memory.semantic import ChromaSemanticIndex
 from memory.sessions import ConversationStore
 from memory.store import MemoryStore
+from memory.summary import MemorySummaryStore
 from memory.writeback import MemoryWriteback
 from session.chat import ChatRuntime
 from session.debug_trace import DebugTraceStore
@@ -93,6 +94,7 @@ def create_app(
     settings_service: SettingsService | None = None,
     chat_runtime: ChatRuntime | None = None,
     memory_store: MemoryStore | None = None,
+    summary_store: MemorySummaryStore | None = None,
 ) -> FastAPI:
     """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表/设置/聊天运行时）。"""
     app = FastAPI(title="聆心 Core", version=__version__, lifespan=lifespan)
@@ -136,10 +138,14 @@ def create_app(
         )
     debug_store = runtime.debug if runtime.debug is not None else DebugTraceStore()
     runtime.debug = debug_store
+    if summary_store is None:
+        summary_store = MemorySummaryStore(memory_store.database, memory_store)
+    runtime.summaries = summary_store
     app.state.chat_runtime = runtime
     app.state.debug_store = debug_store
     app.state.memory_store = memory_store
-    register_memory_routes(app, memory_store)
+    app.state.memory_summary_store = summary_store
+    register_memory_routes(app, memory_store, summaries=summary_store, runtime=runtime)
     register_history_routes(app, runtime.conversations)
     register_character_routes(app, runtime.person_store)
     register_weather_routes(app)

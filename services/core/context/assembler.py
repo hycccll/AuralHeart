@@ -159,6 +159,7 @@ class ContextAssembler:
         exclude_turn_id: str | None = None,
         summarize: Summarizer | None = None,
         person: PersonState | None = None,
+        summary_text: str | None = None,
     ) -> AssembledContext:
         """装配本轮 prompt；历史只取最近 N 轮，未超窗保持原文，超窗逐层摘要压缩。
 
@@ -176,6 +177,7 @@ class ContextAssembler:
         if person is not None:
             persona = f"{persona}\n{render_tone(person)}"
         person_text = render_person_snapshot(person) if person is not None else None
+        summary_block = summary_text.strip() if summary_text and summary_text.strip() else None
         memory_lines = [render_candidate(candidate) for candidate in candidates]
         memory_text = f"{_L3_HEADER}\n" + "\n".join(memory_lines) if memory_lines else None
 
@@ -211,6 +213,8 @@ class ContextAssembler:
             messages: list[dict[str, object]] = [{"role": "system", "content": persona}]
             if person_text is not None:
                 messages.append({"role": "system", "content": person_text})
+            if summary_block is not None:
+                messages.append({"role": "system", "content": summary_block})
             if memory_text is not None:
                 messages.append({"role": "system", "content": memory_text})
             messages.extend(history_messages())
@@ -228,7 +232,16 @@ class ContextAssembler:
                 compressed_layers.append("history_older")
                 total = estimate_messages_tokens(compose())
 
-        # 2) L3 记忆块 → 摘要（保留时间/来源/重要度标记由摘要提示词约束）。
+        # 2) 相处摘要（L2.5）超窗时先压缩；它比逐条记忆更笼统、优先级更高。
+        if total > window and summary_block is not None:
+            target = max(MIN_SUMMARY_TOKENS, estimate_tokens(summary_block) - (total - window))
+            if target < estimate_tokens(summary_block):
+                compressed = await summarize_text(summary_block, target, summarize)
+                summary_block = f"【澄音整理的相处摘要（压缩）】\n{compressed}"
+                compressed_layers.append("summary")
+                total = estimate_messages_tokens(compose())
+
+        # 3) L3 记忆块 → 摘要（保留时间/来源/重要度标记由摘要提示词约束）。
         if total > window and memory_text is not None:
             target = max(MIN_SUMMARY_TOKENS, estimate_tokens(memory_text) - (total - window))
             if target < estimate_tokens(memory_text):
@@ -237,7 +250,7 @@ class ContextAssembler:
                 compressed_layers.append("memory")
                 total = estimate_messages_tokens(compose())
 
-        # 3) L1 人设 → 摘要。
+        # 4) L1 人设 → 摘要。
         if total > window:
             target = max(MIN_SUMMARY_TOKENS, estimate_tokens(persona) - (total - window))
             if target < estimate_tokens(persona):
@@ -245,7 +258,7 @@ class ContextAssembler:
                 compressed_layers.append("persona")
                 total = estimate_messages_tokens(compose())
 
-        # 4) 最后才把 L4 最近两轮压成一条摘要；L5 当轮始终不动。
+        # 5) 最后才把 L4 最近两轮压成一条摘要；L5 当轮始终不动。
         if total > window and recent and recent_summary is None:
             raw = _history_text(recent)
             target = max(MIN_SUMMARY_TOKENS, estimate_tokens(raw) - (total - window))
@@ -269,6 +282,11 @@ class ContextAssembler:
                 "person": (
                     estimate_message_tokens({"role": "system", "content": person_text})
                     if person_text is not None
+                    else 0
+                ),
+                "summary": (
+                    estimate_message_tokens({"role": "system", "content": summary_block})
+                    if summary_block is not None
                     else 0
                 ),
                 "memory": (

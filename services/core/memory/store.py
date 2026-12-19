@@ -104,6 +104,11 @@ class MemoryStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
+    @property
+    def database(self) -> Database:
+        """共享同一个状态库（摘要层与证据层用同一份数据库）。"""
+        return self._database
+
     # ------------------------------------------------------------------
     # 写（只追加）
     # ------------------------------------------------------------------

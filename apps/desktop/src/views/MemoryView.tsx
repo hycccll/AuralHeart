@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { coreBaseUrl } from "../api/client";
+import MemorySummaryCard from "./memory/MemorySummaryCard";
 
 const SESSION_ID = "lingxin";
 
@@ -116,6 +117,7 @@ export default function MemoryView() {
       });
       if (!response.ok) throw new Error(await errorText(response, "删除失败"));
       setMemories((current) => current.filter((item) => item.id !== memory.id));
+      setReloadToken((token) => token + 1);
       setNotice("已删除这条记忆");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -178,6 +180,8 @@ export default function MemoryView() {
           </button>
         </div>
       </header>
+
+      <MemorySummaryCard reloadToken={reloadToken} />
 
       <div className="mb-5 flex flex-wrap gap-2">
         <input

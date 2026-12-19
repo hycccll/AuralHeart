@@ -7,14 +7,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 
+from config.settings import SettingsError
 from memory.store import MemoryRecord, MemoryStore
+from memory.summary import (
+    SECTION_LABELS,
+    SECTION_ORDER,
+    MemorySummary,
+    MemorySummaryStore,
+    SummaryEmptyError,
+    SummaryError,
+    generate_memory_summary,
+)
+from providers.errors import ModelError
 
 
 def _payload(record: MemoryRecord) -> dict[str, Any]:
@@ -37,7 +49,72 @@ def _storage_error() -> JSONResponse:
     )
 
 
-def register_memory_routes(app: FastAPI, store: MemoryStore) -> None:
+def _summary_payload(
+    summary: MemorySummary, store: MemoryStore, version_count: int
+) -> dict[str, Any]:
+    sources: list[dict[str, Any]] = []
+    for source_id in summary.source_ids():
+        record = store.get(source_id)
+        sources.append(
+            {
+                "id": source_id,
+                "content": record.content if record is not None else None,
+                "type": record.type if record is not None else None,
+                "createdAt": record.created_at if record is not None else None,
+            }
+        )
+    return {
+        "id": summary.id,
+        "sessionId": summary.session_id,
+        "version": summary.version,
+        "createdAt": summary.created_at,
+        "model": summary.model,
+        "trigger": summary.trigger,
+        "sections": [
+            {
+                "id": key,
+                "title": SECTION_LABELS[key],
+                "items": [
+                    {"text": item.text, "sources": list(item.sources)}
+                    for item in summary.sections.get(key, ())
+                ],
+            }
+            for key in SECTION_ORDER
+        ],
+        "sources": sources,
+        "staleSourceCount": sum(1 for source in sources if source["content"] is None),
+        "versionCount": version_count,
+    }
+
+
+def _summary_state(summaries: MemorySummaryStore, store: MemoryStore, session_id: str) -> Any:
+    try:
+        summary = summaries.latest(session_id)
+        version_count = summaries.version_count(session_id)
+        payload = _summary_payload(summary, store, version_count) if summary is not None else None
+    except (sqlite3.Error, OSError, ValueError):
+        return _storage_error()
+    return {"summary": payload, "versionCount": version_count}
+
+
+class SummaryRuntime(Protocol):
+    """整理摘要只需的运行时面（ChatRuntime 满足；单测用假实现）。"""
+
+    settings: Any
+
+    def create_provider(self) -> Any: ...
+
+
+def register_memory_routes(
+    app: FastAPI,
+    store: MemoryStore,
+    *,
+    summaries: MemorySummaryStore | None = None,
+    runtime: SummaryRuntime | None = None,
+) -> None:
+    summary_store = summaries or MemorySummaryStore(store.database, store)
+    consolidate_lock = asyncio.Lock()
+
     @app.get("/memories")
     def list_memories(
         session_id: str = Query(default="lingxin", min_length=1),
@@ -75,3 +152,78 @@ def register_memory_routes(app: FastAPI, store: MemoryStore) -> None:
                 content={"code": "not_found", "message": "记忆不存在或已删除"},
             )
         return {"deleted": memory_id}
+
+    @app.get("/memory/summary")
+    def get_memory_summary(
+        session_id: str = Query(default="lingxin", min_length=1),
+    ) -> Any:
+        return _summary_state(summary_store, store, session_id)
+
+    @app.post("/memory/summary/consolidate")
+    async def consolidate_memory_summary(payload: dict[str, Any] | None = None) -> Any:
+        session_id = "lingxin"
+        if payload is not None:
+            raw_session = payload.get("session_id", "lingxin")
+            if not isinstance(raw_session, str) or not raw_session.strip() or len(raw_session) > 64:
+                return JSONResponse(
+                    status_code=422,
+                    content={"code": "invalid_session", "message": "session_id 不合法"},
+                )
+            session_id = raw_session.strip()
+        if runtime is None:
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "code": "runtime_unavailable",
+                    "message": "聊天运行时未就绪，暂时不能整理记忆",
+                },
+            )
+        if consolidate_lock.locked():
+            return JSONResponse(
+                status_code=409,
+                content={"code": "summary_busy", "message": "正在整理记忆，请稍候再试"},
+            )
+        async with consolidate_lock:
+            provider = None
+            try:
+                config = runtime.settings.model_config()
+                provider = runtime.create_provider()
+                await generate_memory_summary(
+                    session_id=session_id,
+                    memories=store,
+                    summaries=summary_store,
+                    provider=provider,
+                    model=config.model,
+                    trigger="manual",
+                )
+            except SettingsError as exc:
+                return JSONResponse(
+                    status_code=422,
+                    content={"code": "invalid_settings", "message": str(exc)},
+                )
+            except SummaryEmptyError as exc:
+                return JSONResponse(
+                    status_code=422,
+                    content={"code": "summary_empty", "message": str(exc)},
+                )
+            except SummaryError as exc:
+                return JSONResponse(
+                    status_code=422,
+                    content={"code": "summary_invalid", "message": str(exc)},
+                )
+            except ModelError as exc:
+                return JSONResponse(
+                    status_code=502,
+                    content={"code": "model_unavailable", "message": str(exc)},
+                )
+            except (sqlite3.Error, OSError):
+                return _storage_error()
+            except Exception:
+                return JSONResponse(
+                    status_code=500,
+                    content={"code": "summary_failed", "message": "整理记忆失败，请稍后重试"},
+                )
+            finally:
+                if provider is not None:
+                    await provider.aclose()
+        return _summary_state(summary_store, store, session_id)

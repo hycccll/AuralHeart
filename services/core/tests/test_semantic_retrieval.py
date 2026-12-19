@@ -60,7 +60,7 @@ def test_high_confidence_semantic_recalls_keyword_miss(tmp_path: Path) -> None:
 
 def test_low_semantic_similarity_is_ignored_noise(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    retriever = MemoryRetriever(store, semantic=_FakeSemantic({"mem-1": 0.57}))
+    retriever = MemoryRetriever(store, semantic=_FakeSemantic({"mem-1": 0.30}))
 
     assert retriever.retrieve("户外运动计划", "s1", k=5, now=NOW) == []
 

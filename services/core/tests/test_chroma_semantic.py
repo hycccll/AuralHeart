@@ -7,15 +7,16 @@ from pathlib import Path
 
 import pytest
 
+from memory.embedding import resolve_model_dir
 from memory.semantic import ChromaSemanticIndex
 from memory.store import MemoryRecord
 
-MODEL_DIR = Path.home() / ".cache" / "chroma" / "onnx_models" / "all-MiniLM-L6-v2" / "onnx"
+MODEL_DIR = resolve_model_dir()
 
 
 def test_chroma_semantic_index_roundtrip(tmp_path: Path) -> None:
-    if not (MODEL_DIR / "model.onnx").exists():
-        pytest.skip("本机没有 Chroma ONNX embedding 模型缓存")
+    if MODEL_DIR is None:
+        pytest.skip("本机没有 BGE-small-zh 本地模型缓存")
     pytest.importorskip("chromadb")
     created = datetime(2026, 12, 19, 10, 0, tzinfo=UTC).isoformat()
     records = [

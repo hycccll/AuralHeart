@@ -36,8 +36,8 @@ class RetrievalWeights:
     w6: float = 0.15  # I
     bias: float = -0.25
     threshold: float = 0.45
-    #: 语义相似度低于此值不贡献 Cue（本地 MiniLM 中文区分度弱，先保守）
-    semantic_floor: float = 0.62
+    #: 语义相似度低于此值不贡献 Cue；按本地 BGE-small-zh 的余弦分布校准
+    semantic_floor: float = 0.45
 
 
 DEFAULT_WEIGHTS = RetrievalWeights()

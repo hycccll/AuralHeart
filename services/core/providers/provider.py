@@ -14,10 +14,12 @@ T-S1 按职责拆分后的分工（同目录）：
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
 
@@ -38,6 +40,24 @@ DEFAULT_TIMEOUT_S = 60.0
 
 #: 单次回复 token 上限默认值（真实端点 reasoning 也吃 token，16/32 会导致正文为空）。
 DEFAULT_MAX_TOKENS = 1024
+
+
+def should_use_env_proxy(base_url: str) -> bool:
+    """loopback 地址（本地模型）不走环境代理；远程端点仍保留代理支持。
+
+    Windows 系统代理（如 Clash）会把 127.0.0.1:11434 也拦成 502；本地模型
+    请求必须直连。传给 ``httpx.AsyncClient(trust_env=...)``。
+    """
+    try:
+        host = (urlsplit(base_url.strip()).hostname or "").lower()
+    except ValueError:
+        return True
+    if host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        return not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return True
 
 
 def _coerce_bool(value: Any, default: bool) -> bool:
@@ -150,6 +170,7 @@ class ModelProvider:
         self.last_degraded = False
         self._client = httpx2.AsyncClient(
             timeout=httpx2.Timeout(config.timeout_s),
+            trust_env=should_use_env_proxy(config.base_url),
             transport=transport,
         )
 

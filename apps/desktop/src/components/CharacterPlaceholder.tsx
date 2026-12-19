@@ -19,7 +19,7 @@ export default function CharacterPlaceholder({
   return (
     <div
       role="img"
-      aria-label="聆心（占位立绘）"
+      aria-label="澄音（占位立绘）"
       className={`select-none overflow-hidden rounded-2xl border border-night-700 bg-night-900/80 shadow-[0_0_24px_rgba(142,168,255,0.12)] ${className}`}
       style={{ width: size, height }}
     >

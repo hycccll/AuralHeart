@@ -26,13 +26,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col bg-night-950">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-night-700 px-6 py-3">
-        <div className="flex items-baseline gap-3">
-          <span className="text-lg tracking-[0.3em] text-glow-300">聆心</span>
-          <span className="text-[10px] uppercase tracking-[0.35em] text-slate-500">
-            auralheart · p0
-          </span>
-        </div>
+      <header className="flex flex-wrap items-center justify-end gap-3 border-b border-night-700 px-6 py-3">
         <nav className="flex gap-1" aria-label="主导航">
           {NAV.map((item) => {
             const active = view === item.id;

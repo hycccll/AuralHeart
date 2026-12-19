@@ -16,9 +16,9 @@ export interface AvatarRenderer {
 }
 
 const FRAMES: Record<Mood, AvatarFrame> = {
-  calm: { glyph: "◜◡◝", expression: "neutral", alt: "聆心，神情平静" },
-  warm: { glyph: "◜ᴗ◝", expression: "smile", alt: "聆心，微笑" },
-  curious: { glyph: "◜o◝", expression: "curious", alt: "聆心，好奇地偏了偏头" },
+  calm: { glyph: "◜◡◝", expression: "neutral", alt: "澄音，神情平静" },
+  warm: { glyph: "◜ᴗ◝", expression: "smile", alt: "澄音，微笑" },
+  curious: { glyph: "◜o◝", expression: "curious", alt: "澄音，好奇地偏了偏头" },
 };
 
 /** 静态立绘渲染器（M6-1 接口的最简实现）。 */

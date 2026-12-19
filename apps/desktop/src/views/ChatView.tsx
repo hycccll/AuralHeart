@@ -157,7 +157,7 @@ export default function ChatView() {
     <main className="mx-auto flex h-full w-full max-w-3xl flex-col px-6 py-4">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b border-night-700 pb-3">
         <div className="flex items-center gap-3">
-          <span className="text-xl tracking-[0.2em] text-glow-300">聆心</span>
+          <span className="text-xl tracking-[0.2em] text-glow-300">澄音</span>
           <StatusBadge tone={PHASE_TONE[phase]}>{PHASE_TEXT[phase]}</StatusBadge>
         </div>
         <div className="flex items-center gap-2 text-[11px] text-slate-500">
@@ -244,7 +244,7 @@ export default function ChatView() {
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={handleKeyDown}
           rows={2}
-          placeholder="对聆心说点什么…（Enter 发送，Shift+Enter 换行）"
+          placeholder="对澄音说点什么…（Enter 发送，Shift+Enter 换行）"
           className="w-full resize-none rounded-xl border border-night-700 bg-night-950/80 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-glow-400/70 focus:outline-none focus:ring-1 focus:ring-glow-400/40"
         />
         <div className="flex items-center justify-between gap-3">

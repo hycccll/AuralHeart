@@ -7,7 +7,7 @@ export type Mood = "calm" | "warm" | "curious";
 export type CoreConnection = "unknown" | "checking" | "online" | "offline";
 
 export interface AppState {
-  /** 角色名，P0 固定「聆心」 */
+  /** 角色名，P0 固定「澄音」 */
   characterName: string;
   /** 首页占位文案 */
   tagline: string;
@@ -26,7 +26,7 @@ export interface AppState {
 const MOOD_CYCLE: readonly Mood[] = ["calm", "warm", "curious"];
 
 export const useAppStore = create<AppState>()((set) => ({
-  characterName: "聆心",
+  characterName: "澄音",
   tagline: "她还没完全醒来，但已经在听你说话了。",
   mood: "calm",
   turns: 0,

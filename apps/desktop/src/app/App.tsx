@@ -74,7 +74,34 @@ function NavGlyph({ view }: { view: View }) {
   );
 }
 
-/** 应用装配入口：全屏夜色书房舞台 + 顶部导航 + 左侧角色状态 + 玻璃页面。 */
+function NavItems({ view, onSelect }: { view: View; onSelect: (next: View) => void }) {
+  return (
+    <>
+      {NAV.map((item) => {
+        const active = view === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            title={item.label}
+            onClick={() => onSelect(item.id)}
+            aria-current={active ? "page" : undefined}
+            className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] tracking-wider transition ${
+              active
+                ? "bg-glow-400/15 text-glow-300 shadow-[inset_0_0_0_1px_rgba(242,192,120,0.16)]"
+                : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
+            }`}
+          >
+            <NavGlyph view={item.id} />
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+/** 应用装配入口：聊天是夜色书房舞台；其余四页是带自有顶栏的深色全屏页面。 */
 export default function App() {
   const [view, setView] = useState<View>("chat");
   const timeOfDay = useTimeOfDay();
@@ -82,6 +109,7 @@ export default function App() {
   const weatherSummary = weather
     ? `${weather.label}${weather.temperatureC !== null ? ` ${Math.round(weather.temperatureC)}°` : ""}`
     : null;
+  const isChat = view === "chat";
 
   // 连接与历史加载在应用级建立并保持：切页不会断开重连。
   useEffect(() => {
@@ -118,56 +146,57 @@ export default function App() {
         <WeatherLayer condition={weather?.condition ?? null} />
       </div>
 
-      <header className="relative z-20 flex shrink-0 items-center justify-center px-3 pt-3">
-        <nav
-          aria-label="主导航"
-          className="glass-panel flex items-center gap-0.5 rounded-full px-1.5 py-1"
-        >
-          {NAV.map((item) => {
-            const active = view === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={item.label}
-                onClick={() => setView(item.id)}
-                aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] tracking-wider transition ${
-                  active
-                    ? "bg-glow-400/15 text-glow-300 shadow-[inset_0_0_0_1px_rgba(242,192,120,0.16)]"
-                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
-                }`}
-              >
-                <NavGlyph view={item.id} />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </header>
+      {isChat ? (
+        <>
+          <header className="relative z-20 flex shrink-0 items-center justify-center px-3 pt-3">
+            <nav
+              aria-label="主导航"
+              className="glass-panel flex items-center gap-0.5 rounded-full px-1.5 py-1"
+            >
+              <NavItems view={view} onSelect={setView} />
+            </nav>
+          </header>
 
-      <div className="relative z-10 flex min-h-0 flex-1">
-        {view === "chat" ? <CharacterStatusRail /> : null}
-        <div className="relative min-h-0 min-w-0 flex-1">
-          {view === "chat" ? (
-            <ChatView timeLabel={timeOfDay.label} weatherSummary={weatherSummary} />
-          ) : (
-            <div className="h-full min-h-0 overflow-hidden border-t border-white/[0.06] bg-[#050b15]/[0.92] backdrop-blur-2xl">
-              <div className="no-scrollbar h-full overflow-y-auto">
-                {view === "memories" ? (
-                  <MemoryView />
-                ) : view === "settings" ? (
-                  <SettingsView />
-                ) : view === "debug" ? (
-                  <DebugView />
-                ) : (
-                  <HomeView />
-                )}
-              </div>
+          <div className="relative z-10 flex min-h-0 flex-1">
+            <CharacterStatusRail />
+            <div className="relative min-h-0 min-w-0 flex-1">
+              <ChatView timeLabel={timeOfDay.label} weatherSummary={weatherSummary} />
             </div>
-          )}
+          </div>
+        </>
+      ) : (
+        <div className="relative z-10 flex h-full min-h-0 flex-col bg-[#050b15]/[0.95] backdrop-blur-2xl">
+          <div className="flex h-[54px] shrink-0 items-center gap-3 border-b border-white/[0.07] px-5 lg:px-8">
+            <div className="flex shrink-0 items-baseline gap-2">
+              <span className="font-serif text-lg tracking-[0.22em] text-glow-300">聆心</span>
+              <span className="hidden text-[9px] tracking-[0.28em] text-slate-600 sm:inline">
+                AURALHEART
+              </span>
+            </div>
+            <nav
+              aria-label="主导航"
+              className="flex min-w-0 flex-1 items-center justify-center gap-1"
+            >
+              <NavItems view={view} onSelect={setView} />
+            </nav>
+            <div className="hidden shrink-0 text-right text-[10px] leading-relaxed text-slate-500 lg:block">
+              {timeOfDay.label}
+              {weatherSummary ? ` · ${weatherSummary}` : ""}
+            </div>
+          </div>
+          <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto">
+            {view === "memories" ? (
+              <MemoryView />
+            ) : view === "settings" ? (
+              <SettingsView />
+            ) : view === "debug" ? (
+              <DebugView />
+            ) : (
+              <HomeView />
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

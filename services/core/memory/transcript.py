@@ -1,13 +1,15 @@
-"""Layer 2 原文检索：在 messages 的全部原话里做无索引的轻量召回。
+"""Layer 2 原文检索：FTS5 trigram 候选 + turn 覆盖率重排。
 
 与 layer 1 的 ``memories`` 不同：这里不摘要、不抽取，返回整轮（turn）对话原文。
-召回用查询的中文 bigram / 英文词覆盖率，按「分数降序 → 新近降序」排序。
+- 查询 ≥3 字：生成相邻 3-gram OR 的 FTS5 MATCH，先取 BM25 候选消息（≤200）；
+- 候选按 ``turn_id`` 聚合后用 query_terms 的覆盖率打分；只对命中的前几轮回表取整轮原文；
+- 查询 <3 字（trigram 无法匹配）：退回全量扫描（个人规模的短查询仍可召回）。
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from memory.sessions import ConversationStore, MessageRow
 
@@ -36,6 +38,7 @@ _STOP_TERMS = frozenset(
     }
 )
 MAX_MESSAGES_PER_HIT = 8
+FTS_CANDIDATE_LIMIT = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,24 +65,24 @@ def query_terms(query: str) -> set[str]:
     return terms - _STOP_TERMS
 
 
-def search_transcript(
-    conversations: ConversationStore,
-    session_id: str,
-    query: str,
-    *,
-    limit: int = 3,
-    exclude_turn_id: str | None = None,
-) -> list[TranscriptHit]:
-    """在全部原文消息中召回整轮对话；没有可匹配词或不足时返回空。"""
-    terms = query_terms(query)
-    if not terms:
-        return []
-    rows = conversations.all_messages(session_id, exclude_turn_id=exclude_turn_id)
+def fts_match_expr(query: str) -> str | None:
+    """≥3 字才可走 trigram；返回给 FTS5 MATCH 的 3-gram OR 表达式。"""
+    normalized = _normalize(query)
+    if len(normalized) < 3:
+        return None
+    grams = {normalized[index : index + 3] for index in range(len(normalized) - 2)}
+    return " OR ".join('"' + gram.replace('"', '""') + '"' for gram in sorted(grams))
+
+
+def _groups(rows: list[MessageRow]) -> dict[str, list[MessageRow]]:
     groups: dict[str, list[MessageRow]] = {}
     for row in rows:
         key = row.turn_id or f"message:{row.id}"
         groups.setdefault(key, []).append(row)
+    return groups
 
+
+def _score_groups(groups: dict[str, list[MessageRow]], terms: set[str]) -> list[TranscriptHit]:
     hits: list[TranscriptHit] = []
     for key, group in groups.items():
         joined = "\n".join(_normalize(message.content) for message in group)
@@ -96,4 +99,49 @@ def search_transcript(
         )
     hits.sort(key=lambda hit: hit.created_at, reverse=True)
     hits.sort(key=lambda hit: hit.score, reverse=True)
-    return hits[: max(1, limit)]
+    return hits
+
+
+def search_transcript(
+    conversations: ConversationStore,
+    session_id: str,
+    query: str,
+    *,
+    limit: int = 3,
+    exclude_turn_id: str | None = None,
+) -> list[TranscriptHit]:
+    """在该 session 原文 turn 中召回；没有可匹配词或不足时返回空。"""
+    terms = query_terms(query)
+    if not terms:
+        return []
+    limit = max(1, limit)
+    match_expr = fts_match_expr(query)
+    if match_expr is None:
+        rows = conversations.all_messages(session_id, exclude_turn_id=exclude_turn_id)
+        return _score_groups(_groups(rows), terms)[:limit]
+
+    conversations.ensure_transcript_index()
+    candidate_ids = conversations.search_message_ids_fts(
+        session_id,
+        match_expr,
+        exclude_turn_id=exclude_turn_id,
+        limit=FTS_CANDIDATE_LIMIT,
+    )
+    candidates = conversations.messages_by_ids(candidate_ids)
+    hits = _score_groups(_groups(candidates), terms)[:limit]
+    if not hits:
+        return []
+
+    # 候选（FTS 命中的消息）只用于排序；对外返回整轮原文。
+    turn_ids = [hit.turn_id for hit in hits if not hit.turn_id.startswith("message:")]
+    full_rows = conversations.messages_for_turns(session_id, turn_ids)
+    by_turn: dict[str, list[MessageRow]] = {}
+    for row in full_rows:
+        by_turn.setdefault(row.turn_id or "", []).append(row)
+    return [
+        replace(
+            hit,
+            messages=tuple(by_turn.get(hit.turn_id, list(hit.messages))[:MAX_MESSAGES_PER_HIT]),
+        )
+        for hit in hits
+    ]

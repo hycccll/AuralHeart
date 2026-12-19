@@ -13,7 +13,7 @@ from agent.tools import MemoryToolbox
 from memory.db import Database
 from memory.sessions import ConversationStore
 from memory.store import MemoryStore
-from memory.transcript import query_terms, search_transcript
+from memory.transcript import fts_match_expr, query_terms, search_transcript
 from session.chat import ChatRuntime
 from tests import support_chat
 
@@ -32,6 +32,30 @@ def test_query_terms_filters_stop_bigrams_and_keeps_ascii_words() -> None:
     assert "什么" not in terms
     assert "api" in terms
     assert query_terms("？？") == set()
+
+
+def test_fts_match_expr_requires_three_characters(tmp_path: Path) -> None:
+    assert fts_match_expr("乌龙茶") == '"乌龙茶"'
+    assert fts_match_expr("黑狗") is None
+    expression = fts_match_expr("我喜欢喝什么")
+    assert expression is not None and " OR " in expression
+
+
+def test_legacy_messages_backfill_and_triggers_keep_index_in_sync(tmp_path: Path) -> None:
+    database = Database(tmp_path / "legacy-fts.db")
+    store = ConversationStore(database)
+    _seed(store)
+    # 模拟升级前只有 messages、没有 FTS 索引/插入触发器的旧库。
+    connection = database.connect()
+    with connection:
+        connection.execute("DELETE FROM messages_fts")
+        connection.execute("DROP TRIGGER messages_fts_ai")
+    connection.close()
+
+    assert search_transcript(store, "char-001", "乌龙茶")[0].turn_id == "turn-tea"
+    store.add_message("char-001", "user", "我小时候养过一只小白狗。", turn_id="turn-dog")
+    hits = search_transcript(store, "char-001", "小白狗")
+    assert hits and hits[0].turn_id == "turn-dog"
 
 
 def test_search_returns_whole_turn_original_text_and_session_isolation(tmp_path: Path) -> None:

@@ -76,6 +76,22 @@ CREATE TABLE IF NOT EXISTS messages (
     proactive  INTEGER NOT NULL DEFAULT 0
 );
 
+-- Layer 2 原文检索索引（FTS5 trigram）；旧库由 ConversationStore 一次性重建。
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+    content,
+    tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+    INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
+    DELETE FROM messages_fts WHERE rowid = old.rowid;
+END;
+CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content ON messages BEGIN
+    DELETE FROM messages_fts WHERE rowid = old.rowid;
+    INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+END;
+
 -- M5-2：六维 PersonModel；person_history 只追加审计快照。
 CREATE TABLE IF NOT EXISTS person_state (
     session_id TEXT PRIMARY KEY,

@@ -129,6 +129,82 @@ class ConversationStore:
             connection.close()
         return [_row_to_message(row) for row in rows]
 
+    def ensure_transcript_index(self) -> None:
+        """让 messages_fts 与 messages 对齐（旧库第一次查时重建一次）。"""
+        connection = self._database.connect()
+        try:
+            message_count = int(connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0])
+            indexed_count = int(
+                connection.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
+            )
+            if indexed_count != message_count:
+                with connection:
+                    connection.execute("DELETE FROM messages_fts")
+                    connection.execute(
+                        "INSERT INTO messages_fts(rowid, content) "
+                        "SELECT rowid, content FROM messages"
+                    )
+        finally:
+            connection.close()
+
+    def search_message_ids_fts(
+        self,
+        session_id: str,
+        match_expr: str,
+        *,
+        exclude_turn_id: str | None = None,
+        limit: int = 200,
+    ) -> list[str]:
+        """FTS5 候选消息 id（按 bm25 相关度）；只返回 id，不在这里载入原文。"""
+        query = (
+            "SELECT m.id AS id FROM messages_fts "
+            "JOIN messages m ON m.rowid = messages_fts.rowid "
+            "WHERE messages_fts MATCH ? AND m.session_id = ?"
+        )
+        params: list[object] = [match_expr, session_id]
+        if exclude_turn_id is not None:
+            query += " AND (m.turn_id IS NULL OR m.turn_id != ?)"
+            params.append(exclude_turn_id)
+        query += " ORDER BY bm25(messages_fts) LIMIT ?"
+        params.append(max(1, limit))
+        connection = self._database.connect()
+        try:
+            rows = connection.execute(query, params).fetchall()
+        finally:
+            connection.close()
+        return [str(row["id"]) for row in rows]
+
+    def messages_by_ids(self, message_ids: list[str]) -> list[MessageRow]:
+        if not message_ids:
+            return []
+        placeholders = ",".join("?" for _ in message_ids)
+        connection = self._database.connect()
+        try:
+            rows = connection.execute(
+                f"SELECT * FROM messages WHERE id IN ({placeholders}) "
+                "ORDER BY created_at ASC, rowid ASC",
+                tuple(message_ids),
+            ).fetchall()
+        finally:
+            connection.close()
+        return [_row_to_message(row) for row in rows]
+
+    def messages_for_turns(self, session_id: str, turn_ids: list[str]) -> list[MessageRow]:
+        """按 turn id 取整轮原文（回表用；最多 3 轮，避免 variables 过多）。"""
+        if not turn_ids:
+            return []
+        placeholders = ",".join("?" for _ in turn_ids)
+        connection = self._database.connect()
+        try:
+            rows = connection.execute(
+                f"SELECT * FROM messages WHERE session_id = ? "
+                f"AND turn_id IN ({placeholders}) ORDER BY created_at ASC, rowid ASC",
+                (session_id, *turn_ids),
+            ).fetchall()
+        finally:
+            connection.close()
+        return [_row_to_message(row) for row in rows]
+
     def latest_message(self, session_id: str) -> MessageRow | None:
         """最近一条消息（不分角色）；没有则 None。"""
         connection = self._database.connect()

@@ -29,7 +29,8 @@ def test_session_open_then_chat_send_streams_echo(tmp_path: Path) -> None:
         start_chat(ws, text, trace_id="trace-turn-1")
         deltas, done = drain_chat(ws, "trace-turn-1")
 
-    assert 2 <= len(deltas) <= 3
+    # 句末标点可能被分隔器暂扣到下一片确认，因此同一句会多一个正文 delta；仍是同一气泡。
+    assert 2 <= len(deltas) <= 4
     assert "".join(delta["text"] for delta in deltas) == text
     assert {delta["turnId"] for delta in deltas} == {done["turnId"]}
     assert done["messageId"]

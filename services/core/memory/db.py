@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS messages (
     role       TEXT NOT NULL,
     content    TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    turn_id    TEXT
+    turn_id    TEXT,
+    proactive  INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -103,6 +104,11 @@ class Database:
         if "turn_id" not in columns:
             # 旧库补列（新库已在 CREATE TABLE 里；不新增迁移框架）。
             connection.execute("ALTER TABLE messages ADD COLUMN turn_id TEXT")
+            connection.commit()
+        if "proactive" not in columns:
+            connection.execute(
+                "ALTER TABLE messages ADD COLUMN proactive INTEGER NOT NULL DEFAULT 0"
+            )
             connection.commit()
         return connection
 

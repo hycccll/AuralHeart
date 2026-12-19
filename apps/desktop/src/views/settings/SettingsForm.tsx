@@ -3,10 +3,10 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import {
   buildSettingsPatch,
-  DEFAULT_CONTEXT_WINDOW_TOKENS,
-  DEFAULT_RECENT_TURNS,
+  DEFAULT_MODEL_SETTINGS,
   describeSettingsError,
   hasSettingsErrors,
+  settingsFromSnapshot,
   validateModelSettings,
   type ModelSettings,
   type SettingsErrors,
@@ -18,6 +18,7 @@ import ActiveSettings from "./ActiveSettings";
 import ContextWindowSection from "./ContextWindowSection";
 import CredentialsSection from "./CredentialsSection";
 import ModelSection from "./ModelSection";
+import ProactiveSection from "./ProactiveSection";
 
 type Notice = { tone: "ok" | "error"; text: string };
 
@@ -30,13 +31,7 @@ export interface SettingsFormProps {
 }
 
 export default function SettingsForm({ repository }: SettingsFormProps) {
-  const [form, setForm] = useState<ModelSettings>({
-    base_url: "",
-    model: "",
-    tools_enabled: false,
-    context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
-    recent_turns: DEFAULT_RECENT_TURNS,
-  });
+  const [form, setForm] = useState<ModelSettings>(() => ({ ...DEFAULT_MODEL_SETTINGS }));
   /** 用户本次输入的新密钥；提交成功后清空，界面只保留「已保存」占位。 */
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [hasApiKey, setHasApiKey] = useState(false);
@@ -65,13 +60,7 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
         if (cancelled) {
           return;
         }
-        setForm({
-          base_url: snapshot.base_url,
-          model: snapshot.model,
-          tools_enabled: snapshot.tools_enabled,
-          context_window_tokens: snapshot.context_window_tokens,
-          recent_turns: snapshot.recent_turns,
-        });
+        setForm(settingsFromSnapshot(snapshot));
         setApiKeyInput("");
         setHasApiKey(snapshot.has_api_key);
         setActive(snapshot);
@@ -131,13 +120,7 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
     try {
       const snapshot = await repository.save(buildSettingsPatch(form, apiKeyInput));
       // 保存即生效：用服务端返回的最新快照刷新表单与「当前生效配置」。
-      setForm({
-        base_url: snapshot.base_url,
-        model: snapshot.model,
-        tools_enabled: snapshot.tools_enabled,
-        context_window_tokens: snapshot.context_window_tokens,
-        recent_turns: snapshot.recent_turns,
-      });
+      setForm(settingsFromSnapshot(snapshot));
       setApiKeyInput("");
       setHasApiKey(snapshot.has_api_key);
       setActive(snapshot);
@@ -187,6 +170,8 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
           onApiKeyChange={setApiKeyInput}
           onToolsEnabledChange={(checked) => update("tools_enabled", checked)}
         />
+
+        <ProactiveSection form={form} errors={errors} busy={busy} onChange={update} />
 
         <div className="flex flex-wrap items-center gap-3">
           <button

@@ -15,6 +15,7 @@ from fastapi import WebSocket
 
 from session.chat import ChatRuntime
 from session.connection import ClientSession, ServerConfig, Turn
+from session.hub import ConnectionHub
 from session.registry import HandlerRegistry
 
 __all__ = ["ClientSession", "ServerConfig", "Turn", "WebSocketEndpoint"]
@@ -28,11 +29,15 @@ class WebSocketEndpoint:
         registry: HandlerRegistry,
         config: ServerConfig | None = None,
         chat_runtime: ChatRuntime | None = None,
+        hub: ConnectionHub | None = None,
     ) -> None:
         self.registry = registry
         self.config = config if config is not None else ServerConfig()
         self.chat_runtime = chat_runtime
+        self.hub = hub
 
     async def handle(self, websocket: WebSocket) -> None:
-        session = ClientSession(websocket, self.registry, self.config, self.chat_runtime)
+        session = ClientSession(
+            websocket, self.registry, self.config, self.chat_runtime, hub=self.hub
+        )
         await session.run()

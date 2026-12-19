@@ -35,6 +35,14 @@ export default function ActiveSettings({ snapshot }: ActiveSettingsProps) {
             <span className="text-slate-200">{snapshot.recent_turns} 轮</span>
           </p>
           <p>
+            主动消息：
+            <span className="text-slate-200">
+              {snapshot.proactive_enabled
+                ? `开启 · 沉默 ${snapshot.proactive_idle_minutes} 分钟后 · 每日最多 ${snapshot.proactive_daily_limit} 次 · 最小间隔 ${snapshot.proactive_min_gap_minutes} 分钟 · 安静时段 ${snapshot.proactive_quiet_start}–${snapshot.proactive_quiet_end}`
+                : `关闭（沉默关心；每日上限 ${snapshot.proactive_daily_limit} 次；安静时段 ${snapshot.proactive_quiet_start}–${snapshot.proactive_quiet_end}）`}
+            </span>
+          </p>
+          <p>
             密钥：
             <span className="text-slate-200">
               {snapshot.has_api_key ? "已保存（不显示明文）" : "未设置（按无 key 请求）"}

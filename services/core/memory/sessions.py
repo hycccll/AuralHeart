@@ -6,6 +6,7 @@ token 等 P1 字段。读写同步（毫秒级），由调用方决定是否放�
 
 from __future__ import annotations
 
+import sqlite3
 import uuid
 from dataclasses import dataclass
 
@@ -25,6 +26,7 @@ class MessageRow:
     content: str
     created_at: str
     turn_id: str | None = None
+    proactive: bool = False
 
 
 class ConversationStore:
@@ -55,6 +57,8 @@ class ConversationStore:
         *,
         message_id: str | None = None,
         turn_id: str | None = None,
+        proactive: bool = False,
+        created_at: str | None = None,
     ) -> str:
         """追加一条消息并返回 id；角色只允许 user/assistant，原文不能为空。"""
         if role not in ROLES:
@@ -67,9 +71,18 @@ class ConversationStore:
         try:
             with connection:
                 connection.execute(
-                    "INSERT INTO messages(id, session_id, role, content, created_at, turn_id) "
-                    "VALUES(?, ?, ?, ?, ?, ?)",
-                    (message_id, session_id, role, content, utc_now_iso(), turn_id),
+                    "INSERT INTO messages"
+                    "(id, session_id, role, content, created_at, turn_id, proactive) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        message_id,
+                        session_id,
+                        role,
+                        content,
+                        created_at or utc_now_iso(),
+                        turn_id,
+                        1 if proactive else 0,
+                    ),
                 )
         finally:
             connection.close()
@@ -97,14 +110,69 @@ class ConversationStore:
             rows = connection.execute(query, params).fetchall()
         finally:
             connection.close()
-        return [
-            MessageRow(
-                id=str(row["id"]),
-                session_id=str(row["session_id"]),
-                role=str(row["role"]),
-                content=str(row["content"]),
-                created_at=str(row["created_at"]),
-                turn_id=row["turn_id"],
-            )
-            for row in reversed(rows)
-        ]
+        return [_row_to_message(row) for row in reversed(rows)]
+
+    def latest_message(self, session_id: str) -> MessageRow | None:
+        """最近一条消息（不分角色）；没有则 None。"""
+        connection = self._database.connect()
+        try:
+            row = connection.execute(
+                "SELECT * FROM messages WHERE session_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        return _row_to_message(row) if row is not None else None
+
+    def last_user_message(self, session_id: str) -> MessageRow | None:
+        connection = self._database.connect()
+        try:
+            row = connection.execute(
+                "SELECT * FROM messages WHERE session_id = ? AND role = 'user' "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        return _row_to_message(row) if row is not None else None
+
+    def last_proactive_message(self, session_id: str) -> MessageRow | None:
+        connection = self._database.connect()
+        try:
+            row = connection.execute(
+                "SELECT * FROM messages WHERE session_id = ? AND proactive = 1 "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        return _row_to_message(row) if row is not None else None
+
+    def count_proactive_since(self, session_id: str, since_iso: str) -> int:
+        """从 since_iso 起主动发起的**回合数**（同一 turn 的多条气泡只算一次）。"""
+        connection = self._database.connect()
+        try:
+            row = connection.execute(
+                "SELECT COUNT(DISTINCT turn_id) AS count FROM messages "
+                "WHERE session_id = ? AND proactive = 1 AND created_at >= ? "
+                "AND turn_id IS NOT NULL",
+                (session_id, since_iso),
+            ).fetchone()
+        finally:
+            connection.close()
+        return int(row["count"]) if row is not None else 0
+
+
+def _row_to_message(row: sqlite3.Row) -> MessageRow:
+    """sqlite3.Row → MessageRow（兼容旧库无 turn_id/proactive 的情形）。"""
+    keys = row.keys()
+    return MessageRow(
+        id=str(row["id"]),
+        session_id=str(row["session_id"]),
+        role=str(row["role"]),
+        content=str(row["content"]),
+        created_at=str(row["created_at"]),
+        turn_id=row["turn_id"] if "turn_id" in keys else None,
+        proactive=bool(row["proactive"]) if "proactive" in keys else False,
+    )

@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler, ContextOverflowError
-from context.compression import Summarizer
+from context.compression import make_model_summarizer
 from emotion.feeling import FeelingsParser
 from memory.db import utc_now_iso
 from memory.retrieval import DEFAULT_INTENT, Candidate, MemoryRetriever
@@ -56,6 +56,12 @@ if TYPE_CHECKING:
     from session.ws import ClientSession, Turn
 
 logger = logging.getLogger(__name__)
+
+PROACTIVE_IDLE_NUDGE = (
+    "【主动发起】此刻没有新的用户消息。你有一阵子没和对方说话了；如果你想主动打个招呼、"
+    "分享一个念头或轻轻问一句，就像平时一样发 1–2 条短消息。不要催促、不要责怪对方没回；"
+    "如果不知道说什么，就说一句自然的问候。"
+)
 
 
 class StreamingProvider(Protocol):
@@ -110,6 +116,8 @@ async def stream_turn(
     turn: Turn,
     user_texts: Sequence[str],
     runtime: ChatRuntime,
+    *,
+    proactive: bool = False,
 ) -> None:
     """执行一个聊天回合：多气泡流式转发、剥离 feeling、收尾 done、错误映射。"""
     provider: StreamingProvider | None = None
@@ -153,7 +161,7 @@ async def stream_turn(
     try:
         provider = runtime.create_provider()
         messages, observation = await _build_messages(
-            session, user_texts, runtime, provider, turn.turn_id
+            session, user_texts, runtime, provider, turn.turn_id, proactive
         )
         logger.info(
             "context turnId=%s window=%s total=%s compressed=%s layers=%s",
@@ -207,7 +215,7 @@ async def stream_turn(
             finish_reason,
         )
         # 用户消息已由 chat_worker 在回合成立时落库；这里只写助手气泡。
-        _record_assistant_bubbles(session, turn.turn_id, bubbles, runtime)
+        _record_assistant_bubbles(session, turn.turn_id, bubbles, runtime, proactive=proactive)
         for text in user_texts:
             _submit_turn_memory(session, text, runtime)
     except SettingsError as exc:
@@ -225,39 +233,13 @@ async def stream_turn(
         session.discard_turn(turn.turn_id)
 
 
-def _summary_system_prompt(target_tokens: int) -> str:
-    return (
-        "你是对话记忆压缩器。把下面内容压缩成简明中文摘要，控制在约 "
-        f"{target_tokens} tokens 以内。保留人物称呼、事实、偏好、时间、约定、"
-        "未完成事项和重要情绪；如果原文有 [时间][来源][重要度] 标记请保留；"
-        "不要编造，不要评论，只输出摘要正文。"
-    )
-
-
-def _make_summarizer(provider: StreamingProvider) -> Summarizer:
-    """超窗时用同一个模型做一次摘要调用（非流式收集，不进聊天区）。"""
-
-    async def summarize(text: str, target_tokens: int) -> str:
-        params: dict[str, object] = {"max_tokens": max(256, min(target_tokens, 8192))}
-        prompt: list[dict[str, object]] = [
-            {"role": "system", "content": _summary_system_prompt(target_tokens)},
-            {"role": "user", "content": text},
-        ]
-        parts: list[str] = []
-        async for chunk in provider.stream(prompt, tools=None, params=params):
-            if chunk.text:
-                parts.append(chunk.text)
-        return "".join(parts).strip()
-
-    return summarize
-
-
 async def _build_messages(
     session: ClientSession,
     user_texts: Sequence[str],
     runtime: ChatRuntime,
     provider: StreamingProvider,
     turn_id: str,
+    proactive: bool = False,
 ) -> tuple[list[dict[str, object]], dict[str, object] | None]:
     """装配本轮 prompt（L1 人设 + L3 记忆 + L4 历史 + L5 当轮）。
 
@@ -276,15 +258,20 @@ async def _build_messages(
             window_tokens=settings.context_window_tokens,
             recent_turns=settings.recent_turns,
             exclude_turn_id=turn_id,
-            summarize=_make_summarizer(provider),
+            summarize=make_model_summarizer(provider),
         )
-        return assembled.messages, assembled.observation
+        assembled_messages = list(assembled.messages)
+        if proactive:
+            assembled_messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
+        return assembled_messages, assembled.observation
     messages: list[dict[str, object]] = [{"role": "user", "content": text} for text in user_texts]
     if candidates:
         messages.insert(
             0,
             {"role": "system", "content": f"（可参考的记忆）{candidates[0].content}"},
         )
+    if proactive:
+        messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
     return messages, None
 
 
@@ -307,6 +294,8 @@ def _record_assistant_bubbles(
     turn_id: str,
     bubbles: Sequence[tuple[str, str]],
     runtime: ChatRuntime,
+    *,
+    proactive: bool = False,
 ) -> None:
     """把本轮助手气泡写入 messages 表（带 turn_id，供 L4 历史）；失败不影响回复。"""
     conversations = runtime.conversations
@@ -323,6 +312,7 @@ def _record_assistant_bubbles(
                 text,
                 message_id=message_id,
                 turn_id=turn_id,
+                proactive=proactive,
             )
         except Exception:
             logger.exception("助手气泡写入 messages 表失败（不影响回复）")

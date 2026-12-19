@@ -9,6 +9,12 @@ const EMPTY = {
   has_api_key: false,
   context_window_tokens: 262144,
   recent_turns: 8,
+  proactive_enabled: false,
+  proactive_idle_minutes: 180,
+  proactive_daily_limit: 2,
+  proactive_min_gap_minutes: 120,
+  proactive_quiet_start: "23:00",
+  proactive_quiet_end: "08:00",
 };
 
 describe("settingsChatState", () => {

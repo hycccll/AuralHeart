@@ -39,6 +39,7 @@ from session.registry import HandlerRegistry
 
 if TYPE_CHECKING:
     from session.chat import ChatRuntime
+    from session.hub import ConnectionHub
 
 logger = logging.getLogger(__name__)
 
@@ -89,12 +90,14 @@ class ClientSession:
         registry: HandlerRegistry,
         config: ServerConfig,
         chat_runtime: ChatRuntime | None = None,
+        hub: ConnectionHub | None = None,
     ) -> None:
         self.websocket = websocket
         self.registry = registry
         self.config = config
         #: T2-6 聊天运行时（读设置 → ModelProvider）；None 时 chat.send 回可读错误。
         self.chat_runtime = chat_runtime
+        self.hub = hub
         self.connection_id = f"ws-{uuid.uuid4().hex[:12]}"
         self.character_id: str | None = None
         self.context_window_tokens: int | None = None
@@ -119,6 +122,15 @@ class ClientSession:
         """记录握手成功后的连接级会话信息。"""
         self.character_id = character_id
         self.context_window_tokens = context_window_tokens
+        if self.hub is not None:
+            self.hub.attach(self)
+
+    @property
+    def busy(self) -> bool:
+        """正在进行对话生成/有排队消息/主动消息生成中；主动触发前用它避让。"""
+        return bool(self._turns or self.chat_queue) or (
+            self.chat_worker is not None and not self.chat_worker.done()
+        )
 
     def new_turn(self, trace_id: str) -> Turn:
         """登记一个新回合（供 chat.cancel 按 turnId 查找）。"""
@@ -186,6 +198,8 @@ class ClientSession:
             return
         self._shutdown_done = True
         self.closed = True
+        if self.hub is not None:
+            self.hub.detach(self)
 
         worker = self.chat_worker
         self.chat_worker = None

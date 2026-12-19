@@ -36,6 +36,12 @@ SETTING_KEYS: tuple[str, ...] = (
     "context_window_tokens",
     "recent_turns",
     "reply_debounce_ms",
+    "proactive_enabled",
+    "proactive_idle_minutes",
+    "proactive_daily_limit",
+    "proactive_min_gap_minutes",
+    "proactive_quiet_start",
+    "proactive_quiet_end",
 )
 
 #: 上下文窗口（token）可选档位；设置页另允许自定义。
@@ -65,6 +71,23 @@ DEFAULT_REPLY_DEBOUNCE_MS = 1200
 MIN_REPLY_DEBOUNCE_MS = 0
 MAX_REPLY_DEBOUNCE_MS = 10_000
 
+#: 主动发起（沉默关心）的默认值；默认关闭，打开后仍受每日上限与安静时段硬约束。
+DEFAULT_PROACTIVE_ENABLED = False
+DEFAULT_PROACTIVE_IDLE_MINUTES = 180
+DEFAULT_PROACTIVE_DAILY_LIMIT = 2
+DEFAULT_PROACTIVE_MIN_GAP_MINUTES = 120
+DEFAULT_PROACTIVE_QUIET_START = "23:00"
+DEFAULT_PROACTIVE_QUIET_END = "08:00"
+
+INT_SETTING_BOUNDS: dict[str, tuple[int, int]] = {
+    "context_window_tokens": (MIN_CONTEXT_WINDOW_TOKENS, MAX_CONTEXT_WINDOW_TOKENS),
+    "recent_turns": (MIN_RECENT_TURNS, MAX_RECENT_TURNS),
+    "reply_debounce_ms": (MIN_REPLY_DEBOUNCE_MS, MAX_REPLY_DEBOUNCE_MS),
+    "proactive_idle_minutes": (1, 10_080),
+    "proactive_daily_limit": (0, 20),
+    "proactive_min_gap_minutes": (0, 10_080),
+}
+
 #: 兼容设置页 F1 的字段名：``tool_calling`` 归一为 ``tools_enabled``。
 FIELD_ALIASES: dict[str, str] = {"tool_calling": "tools_enabled"}
 
@@ -84,6 +107,12 @@ class SettingsSnapshot:
     context_window_tokens: int
     recent_turns: int
     reply_debounce_ms: int
+    proactive_enabled: bool
+    proactive_idle_minutes: int
+    proactive_daily_limit: int
+    proactive_min_gap_minutes: int
+    proactive_quiet_start: str
+    proactive_quiet_end: str
 
     def to_payload(self) -> dict[str, Any]:
         """转成 HTTP 响应体 / 调试输出用的 dict。"""
@@ -95,6 +124,12 @@ class SettingsSnapshot:
             "context_window_tokens": self.context_window_tokens,
             "recent_turns": self.recent_turns,
             "reply_debounce_ms": self.reply_debounce_ms,
+            "proactive_enabled": self.proactive_enabled,
+            "proactive_idle_minutes": self.proactive_idle_minutes,
+            "proactive_daily_limit": self.proactive_daily_limit,
+            "proactive_min_gap_minutes": self.proactive_min_gap_minutes,
+            "proactive_quiet_start": self.proactive_quiet_start,
+            "proactive_quiet_end": self.proactive_quiet_end,
         }
 
 
@@ -112,9 +147,43 @@ class SettingsService:
             model=raw.get("model", ""),
             tools_enabled=_parse_bool(raw.get("tools_enabled", "")),
             has_api_key=bool(raw.get("api_key", "")),
-            context_window_tokens=_parse_context_window(raw.get("context_window_tokens", "")),
-            recent_turns=_parse_recent_turns(raw.get("recent_turns", "")),
-            reply_debounce_ms=_parse_reply_debounce_ms(raw.get("reply_debounce_ms", "")),
+            context_window_tokens=_parse_int(
+                raw.get("context_window_tokens", ""),
+                DEFAULT_CONTEXT_WINDOW_TOKENS,
+                MIN_CONTEXT_WINDOW_TOKENS,
+                MAX_CONTEXT_WINDOW_TOKENS,
+            ),
+            recent_turns=_parse_int(
+                raw.get("recent_turns", ""),
+                DEFAULT_RECENT_TURNS,
+                MIN_RECENT_TURNS,
+                MAX_RECENT_TURNS,
+            ),
+            reply_debounce_ms=_parse_int(
+                raw.get("reply_debounce_ms", ""),
+                DEFAULT_REPLY_DEBOUNCE_MS,
+                MIN_REPLY_DEBOUNCE_MS,
+                MAX_REPLY_DEBOUNCE_MS,
+            ),
+            proactive_enabled=_parse_bool(raw.get("proactive_enabled", "")),
+            proactive_idle_minutes=_parse_int(
+                raw.get("proactive_idle_minutes", ""), DEFAULT_PROACTIVE_IDLE_MINUTES, 1, 10_080
+            ),
+            proactive_daily_limit=_parse_int(
+                raw.get("proactive_daily_limit", ""), DEFAULT_PROACTIVE_DAILY_LIMIT, 0, 20
+            ),
+            proactive_min_gap_minutes=_parse_int(
+                raw.get("proactive_min_gap_minutes", ""),
+                DEFAULT_PROACTIVE_MIN_GAP_MINUTES,
+                0,
+                10_080,
+            ),
+            proactive_quiet_start=_parse_hhmm(
+                raw.get("proactive_quiet_start", ""), DEFAULT_PROACTIVE_QUIET_START
+            ),
+            proactive_quiet_end=_parse_hhmm(
+                raw.get("proactive_quiet_end", ""), DEFAULT_PROACTIVE_QUIET_END
+            ),
         )
 
     def patch(self, values: Mapping[str, Any]) -> SettingsSnapshot:
@@ -162,19 +231,10 @@ class SettingsService:
         return normalized
 
     def _normalize_value(self, key: str, value: Any) -> str:
-        if key == "context_window_tokens":
-            return str(
-                _normalize_int_setting(
-                    key, value, MIN_CONTEXT_WINDOW_TOKENS, MAX_CONTEXT_WINDOW_TOKENS
-                )
-            )
-        if key == "recent_turns":
-            return str(_normalize_int_setting(key, value, MIN_RECENT_TURNS, MAX_RECENT_TURNS))
-        if key == "reply_debounce_ms":
-            return str(
-                _normalize_int_setting(key, value, MIN_REPLY_DEBOUNCE_MS, MAX_REPLY_DEBOUNCE_MS)
-            )
-        if key == "tools_enabled":
+        if key in INT_SETTING_BOUNDS:
+            minimum, maximum = INT_SETTING_BOUNDS[key]
+            return str(_normalize_int_setting(key, value, minimum, maximum))
+        if key in ("tools_enabled", "proactive_enabled"):
             if isinstance(value, bool):
                 return "true" if value else "false"
             if isinstance(value, str) and value.strip().lower() in {
@@ -190,7 +250,9 @@ class SettingsService:
                 return "true" if value.strip().lower() in {"1", "true", "yes", "on"} else "false"
             if isinstance(value, int) and value in (0, 1):
                 return "true" if value == 1 else "false"
-            raise SettingsError("tools_enabled 必须是布尔值")
+            raise SettingsError(f"{key} 必须是布尔值")
+        if key in ("proactive_quiet_start", "proactive_quiet_end"):
+            return _normalize_hhmm(key, value)
         if not isinstance(value, str):
             raise SettingsError(f"{key} 必须是字符串")
         trimmed = value.strip()
@@ -207,37 +269,34 @@ def _parse_bool(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _parse_context_window(value: str) -> int:
-    """读库里的窗口值；缺失/损坏时回落默认 256k（不因一条设置坏掉就起不来）。"""
+def _parse_int(value: str, default: int, minimum: int, maximum: int) -> int:
+    """读库里的整数值；缺失/损坏/越界时回落默认值（不因一条设置坏掉就起不来）。"""
     try:
         parsed = int(value.strip())
     except ValueError:
-        return DEFAULT_CONTEXT_WINDOW_TOKENS
-    if not MIN_CONTEXT_WINDOW_TOKENS <= parsed <= MAX_CONTEXT_WINDOW_TOKENS:
-        return DEFAULT_CONTEXT_WINDOW_TOKENS
+        return default
+    if not minimum <= parsed <= maximum:
+        return default
     return parsed
 
 
-def _parse_recent_turns(value: str) -> int:
-    """读库里的近期轮数；缺失/损坏时回落默认 8 轮。"""
+def _normalize_hhmm(name: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise SettingsError(f"{name} 必须是 HH:MM")
+    parts = value.strip().split(":")
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        raise SettingsError(f"{name} 必须是 HH:MM")
+    hour, minute = int(parts[0]), int(parts[1])
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise SettingsError(f"{name} 必须是 HH:MM（00:00–23:59）")
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _parse_hhmm(value: str, default: str) -> str:
     try:
-        parsed = int(value.strip())
-    except ValueError:
-        return DEFAULT_RECENT_TURNS
-    if not MIN_RECENT_TURNS <= parsed <= MAX_RECENT_TURNS:
-        return DEFAULT_RECENT_TURNS
-    return parsed
-
-
-def _parse_reply_debounce_ms(value: str) -> int:
-    """读库里的聚合窗口；缺失/损坏时回落默认 1200ms。"""
-    try:
-        parsed = int(value.strip())
-    except ValueError:
-        return DEFAULT_REPLY_DEBOUNCE_MS
-    if not MIN_REPLY_DEBOUNCE_MS <= parsed <= MAX_REPLY_DEBOUNCE_MS:
-        return DEFAULT_REPLY_DEBOUNCE_MS
-    return parsed
+        return _normalize_hhmm("quiet", value)
+    except SettingsError:
+        return default
 
 
 def _normalize_int_setting(name: str, value: Any, minimum: int, maximum: int) -> int:

@@ -50,6 +50,12 @@ def test_get_settings_defaults_and_never_exposes_api_key(tmp_path: Path) -> None
         "context_window_tokens": 262144,
         "recent_turns": 8,
         "reply_debounce_ms": 1200,
+        "proactive_enabled": False,
+        "proactive_idle_minutes": 180,
+        "proactive_daily_limit": 2,
+        "proactive_min_gap_minutes": 120,
+        "proactive_quiet_start": "23:00",
+        "proactive_quiet_end": "08:00",
     }
     assert "api_key" not in response.json()
 

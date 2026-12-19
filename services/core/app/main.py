@@ -36,6 +36,8 @@ from memory.store import MemoryStore
 from memory.writeback import MemoryWriteback
 from session.chat import ChatRuntime
 from session.handlers import build_default_registry
+from session.hub import ConnectionHub
+from session.proactive import ProactiveService
 from session.registry import HandlerRegistry
 from session.ws import ServerConfig, WebSocketEndpoint
 
@@ -60,12 +62,19 @@ def _configure_default_logging() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _configure_default_logging()
-    yield
-    # T4-7：退出前把写回队列里已入队的记忆写完，避免丢数据。
-    runtime = getattr(app.state, "chat_runtime", None)
-    writeback = getattr(runtime, "writeback", None)
-    if writeback is not None:
-        await writeback.aclose()
+    proactive = getattr(app.state, "proactive_service", None)
+    if proactive is not None:
+        await proactive.start()
+    try:
+        yield
+    finally:
+        if proactive is not None:
+            await proactive.stop()
+        # T4-7：退出前把写回队列里已入队的记忆写完，避免丢数据。
+        runtime = getattr(app.state, "chat_runtime", None)
+        writeback = getattr(runtime, "writeback", None)
+        if writeback is not None:
+            await writeback.aclose()
 
 
 def create_app(
@@ -110,7 +119,10 @@ def create_app(
         )
     app.state.chat_runtime = runtime
 
-    endpoint = WebSocketEndpoint(ws_registry, ws_config, runtime)
+    hub = ConnectionHub()
+    endpoint = WebSocketEndpoint(ws_registry, ws_config, runtime, hub=hub)
+    app.state.hub = hub
+    app.state.proactive_service = ProactiveService(runtime, hub)
     # 暴露给测试与后续任务接线（注册新 handler / 检查配置），不参与线上协议。
     app.state.ws_config = ws_config
     app.state.handler_registry = ws_registry

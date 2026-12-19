@@ -28,8 +28,13 @@ def enqueue_user_message(
 ) -> None:
     """把一条 chat.send 放进该连接的 inbox；没有 worker 时启动一个。"""
     session.chat_queue.append((text, trace_id))
+    ensure_chat_worker(session, runtime, trace_id)
+
+
+def ensure_chat_worker(session: ClientSession, runtime: ChatRuntime, trace_id: str) -> None:
+    """queue 非空且没有活着的 worker 时启动；主动消息占着 worker 槽位时会等它结束。"""
     worker = session.chat_worker
-    if worker is None or worker.done():
+    if session.chat_queue and (worker is None or worker.done()):
         session.chat_worker = session.start_task(_chat_worker(session, runtime), trace_id=trace_id)
 
 

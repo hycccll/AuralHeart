@@ -6,11 +6,25 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Protocol
 
 from context.tokens import estimate_tokens
+from providers.sse import ModelChunk
 
 Summarizer = Callable[[str, int], Awaitable[str]]
+
+
+class SummaryProvider(Protocol):
+    """摘要调用只需要流式 chat 接口。"""
+
+    def stream(
+        self,
+        messages: list[dict[str, object]],
+        tools: list[dict[str, object]] | None = None,
+        params: dict[str, object] | None = None,
+    ) -> AsyncIterator[ModelChunk]: ...
+
 
 SUMMARY_PREFIX = "（摘要）"
 MIN_SUMMARY_TOKENS = 64
@@ -84,3 +98,30 @@ async def summarize_text(text: str, target_tokens: int, summarize: Summarizer | 
     if estimate_tokens(result) > target_tokens:
         return extractive_summary(result, target_tokens)
     return result
+
+
+def _summary_system_prompt(target_tokens: int) -> str:
+    return (
+        "你是对话记忆压缩器。把下面内容压缩成简明中文摘要，控制在约 "
+        f"{target_tokens} tokens 以内。保留人物称呼、事实、偏好、时间、约定、"
+        "未完成事项和重要情绪；如果原文有 [时间][来源][重要度] 标记请保留；"
+        "不要编造，不要评论，只输出摘要正文。"
+    )
+
+
+def make_model_summarizer(provider: SummaryProvider) -> Summarizer:
+    """超窗时用同一个模型做一次摘要调用（非流式收集，不进聊天区）。"""
+
+    async def summarize(text: str, target_tokens: int) -> str:
+        params: dict[str, object] = {"max_tokens": max(256, min(target_tokens, 8192))}
+        prompt: list[dict[str, object]] = [
+            {"role": "system", "content": _summary_system_prompt(target_tokens)},
+            {"role": "user", "content": text},
+        ]
+        parts: list[str] = []
+        async for chunk in provider.stream(prompt, tools=None, params=params):
+            if chunk.text:
+                parts.append(chunk.text)
+        return "".join(parts).strip()
+
+    return summarize

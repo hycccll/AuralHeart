@@ -14,20 +14,15 @@ import {
 } from "./settings";
 
 const VALID: ModelSettings = {
+  ...DEFAULT_MODEL_SETTINGS,
   base_url: "https://example.com/v1",
   model: "demo-model",
   tools_enabled: true,
-  context_window_tokens: 262144,
-  recent_turns: 8,
 };
 
 const SNAPSHOT = {
-  base_url: "https://example.com/v1",
-  model: "demo-model",
-  tools_enabled: true,
+  ...VALID,
   has_api_key: true,
-  context_window_tokens: 262144,
-  recent_turns: 8,
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -61,6 +56,12 @@ describe("默认值", () => {
     expect(DEFAULT_MODEL_SETTINGS.tools_enabled).toBe(false);
     expect(DEFAULT_MODEL_SETTINGS.context_window_tokens).toBe(262144);
     expect(DEFAULT_MODEL_SETTINGS.recent_turns).toBe(8);
+    expect(DEFAULT_MODEL_SETTINGS.proactive_enabled).toBe(false);
+    expect(DEFAULT_MODEL_SETTINGS.proactive_idle_minutes).toBe(180);
+    expect(DEFAULT_MODEL_SETTINGS.proactive_daily_limit).toBe(2);
+    expect(DEFAULT_MODEL_SETTINGS.proactive_min_gap_minutes).toBe(120);
+    expect(DEFAULT_MODEL_SETTINGS.proactive_quiet_start).toBe("23:00");
+    expect(DEFAULT_MODEL_SETTINGS.proactive_quiet_end).toBe("08:00");
   });
 });
 
@@ -105,6 +106,17 @@ describe("validateModelSettings", () => {
     );
     expect(validateModelSettings({ ...VALID, recent_turns: -1 }).recent_turns).toBeDefined();
     expect(validateModelSettings({ ...VALID, recent_turns: 0 })).toEqual({});
+    expect(
+      validateModelSettings({ ...VALID, proactive_idle_minutes: 0 }).proactive_idle_minutes,
+    ).toBeDefined();
+    expect(
+      validateModelSettings({ ...VALID, proactive_daily_limit: 21 }).proactive_daily_limit,
+    ).toBeDefined();
+    expect(validateModelSettings({ ...VALID, proactive_daily_limit: 0 })).toEqual({});
+    expect(
+      validateModelSettings({ ...VALID, proactive_quiet_start: "25:00" }).proactive_quiet_start,
+    ).toBeDefined();
+    expect(validateModelSettings({ ...VALID, proactive_quiet_end: "8:00" })).toEqual({});
   });
 });
 
@@ -116,12 +128,11 @@ describe("normalizeSnapshot", () => {
       has_api_key: false,
     });
     expect(normalizeSnapshot({ base_url: 1, model: null, tools_enabled: "true" })).toEqual({
+      ...DEFAULT_MODEL_SETTINGS,
       base_url: "",
       model: "",
       tools_enabled: false,
       has_api_key: false,
-      context_window_tokens: 262144,
-      recent_turns: 8,
     });
     expect(
       normalizeSnapshot({ ...SNAPSHOT, context_window_tokens: 1_048_576 }).context_window_tokens,
@@ -135,6 +146,12 @@ describe("normalizeSnapshot", () => {
     });
     expect(normalizeSnapshot({ ...SNAPSHOT, recent_turns: 12 }).recent_turns).toBe(12);
     expect(normalizeSnapshot({ ...SNAPSHOT, recent_turns: 999 }).recent_turns).toBe(8);
+    expect(normalizeSnapshot({ ...SNAPSHOT, proactive_enabled: "yes" }).proactive_enabled).toBe(
+      false,
+    );
+    expect(
+      normalizeSnapshot({ ...SNAPSHOT, proactive_quiet_start: "bad" }).proactive_quiet_start,
+    ).toBe("23:00");
   });
 });
 
@@ -154,11 +171,9 @@ describe("buildSettingsPatch", () => {
   it("url/model 去首尾空白，tools_enabled 原样透传", () => {
     const patch = buildSettingsPatch(
       {
+        ...VALID,
         base_url: "  https://example.com/v1  ",
         model: " demo-model ",
-        tools_enabled: true,
-        context_window_tokens: 262144,
-        recent_turns: 8,
       },
       "",
     );
@@ -198,6 +213,12 @@ describe("HTTP 设置仓库", () => {
       tools_enabled: true,
       context_window_tokens: 262144,
       recent_turns: 8,
+      proactive_enabled: false,
+      proactive_idle_minutes: 180,
+      proactive_daily_limit: 2,
+      proactive_min_gap_minutes: 120,
+      proactive_quiet_start: "23:00",
+      proactive_quiet_end: "08:00",
     });
     expect("api_key" in body).toBe(false);
   });

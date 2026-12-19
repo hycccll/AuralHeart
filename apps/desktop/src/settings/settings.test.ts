@@ -17,6 +17,7 @@ const VALID: ModelSettings = {
   base_url: "https://example.com/v1",
   model: "demo-model",
   tools_enabled: true,
+  context_window_tokens: 262144,
 };
 
 const SNAPSHOT = {
@@ -24,6 +25,7 @@ const SNAPSHOT = {
   model: "demo-model",
   tools_enabled: true,
   has_api_key: true,
+  context_window_tokens: 262144,
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -55,6 +57,7 @@ describe("默认值", () => {
     expect(DEFAULT_MODEL_SETTINGS.base_url).toBe("");
     expect(DEFAULT_MODEL_SETTINGS.model).toBe("");
     expect(DEFAULT_MODEL_SETTINGS.tools_enabled).toBe(false);
+    expect(DEFAULT_MODEL_SETTINGS.context_window_tokens).toBe(262144);
   });
 });
 
@@ -87,6 +90,13 @@ describe("validateModelSettings", () => {
     const badUrl = validateModelSettings({ ...VALID, base_url: "example.com" });
     expect(badUrl.base_url).toContain("http(s)://");
     expect(badUrl.model).toBeUndefined();
+
+    const badWindow = validateModelSettings({ ...VALID, context_window_tokens: 512 });
+    expect(badWindow.context_window_tokens).toContain("上下文窗口");
+    expect(
+      validateModelSettings({ ...VALID, context_window_tokens: 2000001 }).context_window_tokens,
+    ).toBeDefined();
+    expect(validateModelSettings({ ...VALID, context_window_tokens: 1_048_576 })).toEqual({});
   });
 });
 
@@ -102,7 +112,14 @@ describe("normalizeSnapshot", () => {
       model: "",
       tools_enabled: false,
       has_api_key: false,
+      context_window_tokens: 262144,
     });
+    expect(
+      normalizeSnapshot({ ...SNAPSHOT, context_window_tokens: 1_048_576 }).context_window_tokens,
+    ).toBe(1048576);
+    expect(
+      normalizeSnapshot({ ...SNAPSHOT, context_window_tokens: 12 }).context_window_tokens,
+    ).toBe(262144);
     expect(normalizeSnapshot(null)).toEqual({
       ...DEFAULT_MODEL_SETTINGS,
       has_api_key: false,
@@ -125,7 +142,12 @@ describe("buildSettingsPatch", () => {
 
   it("url/model 去首尾空白，tools_enabled 原样透传", () => {
     const patch = buildSettingsPatch(
-      { base_url: "  https://example.com/v1  ", model: " demo-model ", tools_enabled: true },
+      {
+        base_url: "  https://example.com/v1  ",
+        model: " demo-model ",
+        tools_enabled: true,
+        context_window_tokens: 262144,
+      },
       "",
     );
     expect(patch.base_url).toBe("https://example.com/v1");
@@ -162,6 +184,7 @@ describe("HTTP 设置仓库", () => {
       base_url: "https://example.com/v1",
       model: "demo-model",
       tools_enabled: true,
+      context_window_tokens: 262144,
     });
     expect("api_key" in body).toBe(false);
   });

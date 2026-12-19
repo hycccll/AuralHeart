@@ -47,6 +47,7 @@ def test_get_settings_defaults_and_never_exposes_api_key(tmp_path: Path) -> None
         "model": "",
         "tools_enabled": False,
         "has_api_key": False,
+        "context_window_tokens": 262144,
     }
     assert "api_key" not in response.json()
 
@@ -97,6 +98,29 @@ def test_patch_empty_api_key_clears_flag(tmp_path: Path) -> None:
     snapshot = service.patch({"api_key": ""})
 
     assert snapshot.has_api_key is False
+
+
+def test_context_window_defaults_to_256k_and_persists(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    assert service.snapshot().context_window_tokens == 262144
+
+    snapshot = service.patch({"context_window_tokens": 524288})
+    assert snapshot.context_window_tokens == 524288
+    with _client(service) as client:
+        assert client.get("/settings").json()["context_window_tokens"] == 524288
+
+    restarted = _service(tmp_path)
+    assert restarted.snapshot().context_window_tokens == 524288
+
+
+def test_context_window_accepts_numeric_string_and_rejects_invalid(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    assert service.patch({"context_window_tokens": "1048576"}).context_window_tokens == 1048576
+
+    for invalid in (512, 2_000_001, "many", True, 1.5, None):
+        with pytest.raises(SettingsError):
+            service.patch({"context_window_tokens": invalid})
+    assert service.snapshot().context_window_tokens == 1048576
 
 
 def test_api_key_never_written_to_logs(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

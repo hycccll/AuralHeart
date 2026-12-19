@@ -58,7 +58,8 @@ def test_connection_failure_returns_readable_error(tmp_path: Path) -> None:
         error = expect_error(ws)
 
     assert error["code"] == "model_unavailable"
-    assert error["message"] == CONNECT_FAILED_MESSAGE
+    # 闭合端口在部分环境会表现为连接超时：两种可读的连接失败文案都接受。
+    assert error["message"] in {CONNECT_FAILED_MESSAGE, TIMEOUT_MESSAGE}
     assert error["retryable"] is True
 
 

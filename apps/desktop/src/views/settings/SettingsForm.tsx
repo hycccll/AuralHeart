@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from "react";
 
 import {
   buildSettingsPatch,
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
   describeSettingsError,
   hasSettingsErrors,
   validateModelSettings,
@@ -13,6 +14,7 @@ import {
 } from "../../settings/settings";
 
 import ActiveSettings from "./ActiveSettings";
+import ContextWindowSection from "./ContextWindowSection";
 import CredentialsSection from "./CredentialsSection";
 import ModelSection from "./ModelSection";
 
@@ -31,6 +33,7 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
     base_url: "",
     model: "",
     tools_enabled: false,
+    context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
   });
   /** 用户本次输入的新密钥；提交成功后清空，界面只保留「已保存」占位。 */
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -64,6 +67,7 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
           base_url: snapshot.base_url,
           model: snapshot.model,
           tools_enabled: snapshot.tools_enabled,
+          context_window_tokens: snapshot.context_window_tokens,
         });
         setApiKeyInput("");
         setHasApiKey(snapshot.has_api_key);
@@ -128,6 +132,7 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
         base_url: snapshot.base_url,
         model: snapshot.model,
         tools_enabled: snapshot.tools_enabled,
+        context_window_tokens: snapshot.context_window_tokens,
       });
       setApiKeyInput("");
       setHasApiKey(snapshot.has_api_key);
@@ -157,6 +162,13 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
           onBaseUrlBlur={() => markTouched("base_url")}
           onModelChange={(value) => update("model", value)}
           onModelBlur={() => markTouched("model")}
+        />
+
+        <ContextWindowSection
+          value={form.context_window_tokens}
+          error={errors.context_window_tokens}
+          busy={busy}
+          onChange={(value) => update("context_window_tokens", value)}
         />
 
         <CredentialsSection

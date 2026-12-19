@@ -26,7 +26,15 @@ export interface ModelSettings {
   model: string;
   /** 是否允许模型调用工具（后端字段 tools_enabled） */
   tools_enabled: boolean;
+  /** 上下文窗口（token）；按接入模型能力选，默认 256k */
+  context_window_tokens: number;
 }
+
+/** 上下文窗口可选档位；设置页另有自定义。 */
+export const CONTEXT_WINDOW_OPTIONS = [32768, 65536, 131072, 262144, 524288, 1048576] as const;
+export const DEFAULT_CONTEXT_WINDOW_TOKENS = 262144;
+export const MIN_CONTEXT_WINDOW_TOKENS = 1024;
+export const MAX_CONTEXT_WINDOW_TOKENS = 2_000_000;
 
 /** `GET /settings` 返回的快照：不含 api_key 明文。 */
 export interface SettingsSnapshot extends ModelSettings {
@@ -41,12 +49,14 @@ export interface SettingsPatch {
   /** 只在用户输入新密钥时发送；留空不修改 */
   api_key?: string;
   tools_enabled?: boolean;
+  context_window_tokens?: number;
 }
 
 export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   base_url: "",
   model: "",
   tools_enabled: false,
+  context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
 };
 
 export type SettingsField = keyof ModelSettings;
@@ -78,6 +88,13 @@ export function validateModelSettings(settings: ModelSettings): SettingsErrors {
   if (settings.model.trim().length === 0) {
     errors.model = "请先在设置页填写模型名（使用服务端提供的模型 ID）";
   }
+  if (
+    !Number.isInteger(settings.context_window_tokens) ||
+    settings.context_window_tokens < MIN_CONTEXT_WINDOW_TOKENS ||
+    settings.context_window_tokens > MAX_CONTEXT_WINDOW_TOKENS
+  ) {
+    errors.context_window_tokens = `上下文窗口必须是 ${MIN_CONTEXT_WINDOW_TOKENS}–${MAX_CONTEXT_WINDOW_TOKENS} 之间的整数（token）`;
+  }
   return errors;
 }
 
@@ -93,6 +110,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** 256k 这类可读标签；非整数档位显示原数值。 */
+export function contextWindowLabel(tokens: number): string {
+  if (tokens >= 1048576 && tokens % 1048576 === 0) {
+    return `${tokens / 1048576}M`;
+  }
+  if (tokens >= 1024 && tokens % 1024 === 0) {
+    return `${tokens / 1024}k`;
+  }
+  return String(tokens);
+}
+
+function asContextWindow(value: unknown): number {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_CONTEXT_WINDOW_TOKENS &&
+    value <= MAX_CONTEXT_WINDOW_TOKENS
+    ? value
+    : DEFAULT_CONTEXT_WINDOW_TOKENS;
+}
+
 /** 把 `GET/PATCH /settings` 的响应规整成快照；缺字段用空值，类型不符忽略。 */
 export function normalizeSnapshot(raw: unknown): SettingsSnapshot {
   if (!isRecord(raw)) {
@@ -103,6 +140,7 @@ export function normalizeSnapshot(raw: unknown): SettingsSnapshot {
     model: asString(raw.model, ""),
     tools_enabled: typeof raw.tools_enabled === "boolean" ? raw.tools_enabled : false,
     has_api_key: raw.has_api_key === true,
+    context_window_tokens: asContextWindow(raw.context_window_tokens),
   };
 }
 
@@ -116,6 +154,7 @@ export function buildSettingsPatch(settings: ModelSettings, apiKeyInput: string)
     base_url: settings.base_url.trim(),
     model: settings.model.trim(),
     tools_enabled: settings.tools_enabled,
+    context_window_tokens: settings.context_window_tokens,
   };
   const apiKey = apiKeyInput.trim();
   if (apiKey.length > 0) {

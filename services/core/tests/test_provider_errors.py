@@ -60,7 +60,11 @@ def test_timeout_raises_readable_retryable_error() -> None:
 
 
 def test_real_local_connection_refused_is_readable() -> None:
-    """真实本地地址（端口未开）→ 可读中文提示，而不是把栈抛给用户。"""
+    """真实本地地址（端口未开）→ 可读中文提示，而不是把栈抛给用户。
+
+    部分 Windows 防火墙/沙箱环境会把“闭合端口”表现为连接超时而不是拒绝，
+    两者都是可读、可重试的连接失败，这里都接受。
+    """
     port = _closed_local_port()
     provider = ModelProvider(
         config(base_url=f"http://127.0.0.1:{port}/v1", timeout_s=2.0),
@@ -69,7 +73,7 @@ def test_real_local_connection_refused_is_readable() -> None:
     with pytest.raises(ModelError) as exc_info:
         asyncio.run(collect(provider))
 
-    assert str(exc_info.value) == CONNECT_FAILED_MESSAGE
+    assert str(exc_info.value) in {CONNECT_FAILED_MESSAGE, TIMEOUT_MESSAGE}
     assert "Traceback" not in str(exc_info.value)
     assert TEST_KEY not in str(exc_info.value)
     assert exc_info.value.retryable is True

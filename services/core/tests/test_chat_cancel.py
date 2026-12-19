@@ -75,11 +75,13 @@ def test_cancel_interrupts_upstream_stream(tmp_path: Path) -> None:
         # 取消后上游连接必须被真正关闭（httpx 调用了 stream.aclose）。
         assert upstream_closed.wait(2.0), "取消后上游 SSE 连接没有被关闭"
 
-        # 不应再有本回合的 delta/done；用 ping→pong 验证顺序。
+        # 取消生效前已排队的 delta 可能还在管道里；但绝不能再有 done。
+        # 用 ping→pong 验证 server 已处理完取消。
         ws.send_json({"type": "ping", "traceId": "trace-after-cancel"})
         while True:
             message = ws.receive_json()
-            assert message["type"] not in {"chat.delta", "chat.done"}, message
+            assert message["type"] != "chat.done", message
             if message["type"] == "pong":
                 assert message["traceId"] == "trace-after-cancel"
                 break
+            assert message["type"] == "chat.delta", message

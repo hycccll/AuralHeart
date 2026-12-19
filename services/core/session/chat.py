@@ -29,7 +29,8 @@ from collections.abc import AsyncIterator, Callable
 from typing import TYPE_CHECKING, Protocol
 
 from config.settings import SettingsError, SettingsService
-from context.assembler import ContextAssembler
+from context.assembler import ContextAssembler, ContextOverflowError
+from context.compression import Summarizer
 from emotion.feeling import FeelingsParser
 from memory.db import utc_now_iso
 from memory.retrieval import DEFAULT_INTENT, Candidate, MemoryRetriever
@@ -118,7 +119,15 @@ async def stream_turn(
     visible_parts: list[str] = []
     try:
         provider = runtime.create_provider()
-        messages = _build_messages(session, text, runtime)
+        messages, observation = await _build_messages(session, text, runtime, provider)
+        logger.info(
+            "context turnId=%s window=%s total=%s compressed=%s layers=%s",
+            turn.turn_id,
+            observation.get("windowTokens") if observation else None,
+            observation.get("totalTokens") if observation else None,
+            observation.get("compressedLayers") if observation else None,
+            observation.get("layers") if observation else None,
+        )
         async for chunk in provider.stream(messages):
             if chunk.finish_reason:
                 finish_reason = chunk.finish_reason
@@ -167,6 +176,8 @@ async def stream_turn(
         _submit_turn_memory(session, text, runtime)
     except SettingsError as exc:
         await _send_error(session, turn, ErrorCode.INVALID_SETTINGS, str(exc), retryable=False)
+    except ContextOverflowError as exc:
+        await _send_error(session, turn, ErrorCode.INVALID_SETTINGS, str(exc), retryable=False)
     except ModelError as exc:
         await _send_error(
             session, turn, ErrorCode.MODEL_UNAVAILABLE, str(exc), retryable=exc.retryable
@@ -178,25 +189,63 @@ async def stream_turn(
         session.discard_turn(turn.turn_id)
 
 
-def _build_messages(
-    session: ClientSession, user_text: str, runtime: ChatRuntime
-) -> list[dict[str, object]]:
-    """装配本轮 prompt（L1 人设 + L3 记忆 + L4 最近对话 + L5 当轮）。
+def _summary_system_prompt(target_tokens: int) -> str:
+    return (
+        "你是对话记忆压缩器。把下面内容压缩成简明中文摘要，控制在约 "
+        f"{target_tokens} tokens 以内。保留人物称呼、事实、偏好、时间、约定、"
+        "未完成事项和重要情绪；如果原文有 [时间][来源][重要度] 标记请保留；"
+        "不要编造，不要评论，只输出摘要正文。"
+    )
 
-    有 ``ContextAssembler`` 时走它（超预算直接截断）；没有时退回最小列表
-    「本轮输入 + 最多一条记忆」，保证测试/纯聊天场景可用。
+
+def _make_summarizer(provider: StreamingProvider) -> Summarizer:
+    """超窗时用同一个模型做一次摘要调用（非流式收集，不进聊天区）。"""
+
+    async def summarize(text: str, target_tokens: int) -> str:
+        params: dict[str, object] = {"max_tokens": max(256, min(target_tokens, 8192))}
+        prompt: list[dict[str, object]] = [
+            {"role": "system", "content": _summary_system_prompt(target_tokens)},
+            {"role": "user", "content": text},
+        ]
+        parts: list[str] = []
+        async for chunk in provider.stream(prompt, tools=None, params=params):
+            if chunk.text:
+                parts.append(chunk.text)
+        return "".join(parts).strip()
+
+    return summarize
+
+
+async def _build_messages(
+    session: ClientSession,
+    user_text: str,
+    runtime: ChatRuntime,
+    provider: StreamingProvider,
+) -> tuple[list[dict[str, object]], dict[str, object] | None]:
+    """装配本轮 prompt（L1 人设 + L3 记忆 + L4 历史 + L5 当轮）。
+
+    有 ``ContextAssembler`` 时走它：窗口取设置里的 ``context_window_tokens``，
+    超窗由当前模型逐层摘要压缩；没有时退回最小列表「本轮输入 + 最多一条记忆」。
     """
     session_id = session.character_id
     candidates = _retrieve_candidates(session_id, user_text, runtime)
     if runtime.assembler is not None and session_id:
-        return runtime.assembler.build(session_id, user_text, candidates).messages
+        window = runtime.settings.snapshot().context_window_tokens
+        assembled = await runtime.assembler.build(
+            session_id,
+            user_text,
+            candidates,
+            window_tokens=window,
+            summarize=_make_summarizer(provider),
+        )
+        return assembled.messages, assembled.observation
     messages: list[dict[str, object]] = [{"role": "user", "content": user_text}]
     if candidates:
         messages.insert(
             0,
             {"role": "system", "content": f"（可参考的记忆）{candidates[0].content}"},
         )
-    return messages
+    return messages, None
 
 
 def _retrieve_candidates(

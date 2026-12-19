@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import { chatEmptyText, settingsChatState } from "./chatEmptyState";
 
-const EMPTY = { base_url: "", model: "", tools_enabled: false, has_api_key: false };
+const EMPTY = {
+  base_url: "",
+  model: "",
+  tools_enabled: false,
+  has_api_key: false,
+  context_window_tokens: 262144,
+};
 
 describe("settingsChatState", () => {
   it("base_url 与 model 都填了才算已配置", () => {

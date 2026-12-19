@@ -28,7 +28,30 @@ from providers.provider import ModelConfig
 logger = logging.getLogger(__name__)
 
 #: 对外可写的设置项（顺序即文档顺序）。
-SETTING_KEYS: tuple[str, ...] = ("base_url", "model", "api_key", "tools_enabled")
+SETTING_KEYS: tuple[str, ...] = (
+    "base_url",
+    "model",
+    "api_key",
+    "tools_enabled",
+    "context_window_tokens",
+)
+
+#: 上下文窗口（token）可选档位；设置页另允许自定义。
+CONTEXT_WINDOW_OPTIONS: tuple[int, ...] = (
+    32_768,
+    65_536,
+    131_072,
+    262_144,
+    524_288,
+    1_048_576,
+)
+
+#: 新库默认 256k（大多数 OpenAI 兼容端点支持 256k 以上；可按实际模型改写）。
+DEFAULT_CONTEXT_WINDOW_TOKENS = 262_144
+
+#: 与 session.open 的上下文窗口校验范围保持一致。
+MIN_CONTEXT_WINDOW_TOKENS = 1_024
+MAX_CONTEXT_WINDOW_TOKENS = 2_000_000
 
 #: 兼容设置页 F1 的字段名：``tool_calling`` 归一为 ``tools_enabled``。
 FIELD_ALIASES: dict[str, str] = {"tool_calling": "tools_enabled"}
@@ -46,6 +69,7 @@ class SettingsSnapshot:
     model: str
     tools_enabled: bool
     has_api_key: bool
+    context_window_tokens: int
 
     def to_payload(self) -> dict[str, Any]:
         """转成 HTTP 响应体 / 调试输出用的 dict。"""
@@ -54,6 +78,7 @@ class SettingsSnapshot:
             "model": self.model,
             "tools_enabled": self.tools_enabled,
             "has_api_key": self.has_api_key,
+            "context_window_tokens": self.context_window_tokens,
         }
 
 
@@ -71,6 +96,7 @@ class SettingsService:
             model=raw.get("model", ""),
             tools_enabled=_parse_bool(raw.get("tools_enabled", "")),
             has_api_key=bool(raw.get("api_key", "")),
+            context_window_tokens=_parse_context_window(raw.get("context_window_tokens", "")),
         )
 
     def patch(self, values: Mapping[str, Any]) -> SettingsSnapshot:
@@ -118,6 +144,8 @@ class SettingsService:
         return normalized
 
     def _normalize_value(self, key: str, value: Any) -> str:
+        if key == "context_window_tokens":
+            return str(_normalize_context_window(value))
         if key == "tools_enabled":
             if isinstance(value, bool):
                 return "true" if value else "false"
@@ -149,3 +177,31 @@ class SettingsService:
 
 def _parse_bool(value: str) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_context_window(value: str) -> int:
+    """读库里的窗口值；缺失/损坏时回落默认 256k（不因一条设置坏掉就起不来）。"""
+    try:
+        parsed = int(value.strip())
+    except ValueError:
+        return DEFAULT_CONTEXT_WINDOW_TOKENS
+    if not MIN_CONTEXT_WINDOW_TOKENS <= parsed <= MAX_CONTEXT_WINDOW_TOKENS:
+        return DEFAULT_CONTEXT_WINDOW_TOKENS
+    return parsed
+
+
+def _normalize_context_window(value: Any) -> int:
+    if isinstance(value, bool):
+        raise SettingsError("context_window_tokens 必须是整数")
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str) and value.strip().lstrip("-").isdigit():
+        parsed = int(value.strip())
+    else:
+        raise SettingsError("context_window_tokens 必须是整数")
+    if not MIN_CONTEXT_WINDOW_TOKENS <= parsed <= MAX_CONTEXT_WINDOW_TOKENS:
+        raise SettingsError(
+            "context_window_tokens 必须在 "
+            f"{MIN_CONTEXT_WINDOW_TOKENS}–{MAX_CONTEXT_WINDOW_TOKENS} 之间"
+        )
+    return parsed

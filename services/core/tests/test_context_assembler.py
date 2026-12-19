@@ -1,4 +1,4 @@
-"""T3-3 最小上下文装配测试：L1/L3/L4/L5 顺序、L4 上限、超预算截断、渲染格式。
+"""上下文装配（阶段 0）：无字符硬上限、token 窗口预算、超窗逐层压缩。
 
 运行（在 services/core 下）::
 
@@ -7,14 +7,19 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+
+import pytest
 
 from context.assembler import (
     DEFAULT_PERSONA,
     ContextAssembler,
+    ContextOverflowError,
     importance_label,
     render_candidate,
 )
+from context.tokens import estimate_messages_tokens, estimate_tokens
 from memory.db import Database
 from memory.retrieval import Candidate
 from memory.sessions import ConversationStore
@@ -47,7 +52,7 @@ def test_build_orders_l1_l3_l4_l5(tmp_path: Path) -> None:
     conversations.add_message("char-001", "assistant", "上一轮回答")
     assembler = ContextAssembler(conversations)
 
-    context = assembler.build("char-001", "这一轮问题", [_candidate()])
+    context = asyncio.run(assembler.build("char-001", "这一轮问题", [_candidate()]))
 
     assert [message["role"] for message in context.messages] == [
         "system",
@@ -64,76 +69,137 @@ def test_build_orders_l1_l3_l4_l5(tmp_path: Path) -> None:
     assert context.messages[2] == {"role": "user", "content": "上一轮问题"}
     assert context.messages[3] == {"role": "assistant", "content": "上一轮回答"}
     assert context.messages[-1] == {"role": "user", "content": "这一轮问题"}
-    assert context.truncated is False
+    assert context.compressed is False
+    assert context.observation["windowTokens"] == 262144
+    assert context.observation["compressedLayers"] == []
 
 
 def test_build_without_history_or_candidates(tmp_path: Path) -> None:
     assembler = ContextAssembler(_conversations(tmp_path))
 
-    context = assembler.build("char-001", "你好")
+    context = asyncio.run(assembler.build("char-001", "你好"))
 
     assert [message["role"] for message in context.messages] == ["system", "user"]
     assert context.messages[-1]["content"] == "你好"
-    assert context.truncated is False
+    assert context.compressed is False
 
 
-def test_recent_turns_limit(tmp_path: Path) -> None:
+def test_all_recent_history_is_kept_within_default_window(tmp_path: Path) -> None:
+    """不再固定只带最近 4 轮：窗口装得下就全带上。"""
     conversations = _conversations(tmp_path)
-    for index in range(4):
+    for index in range(12):
         conversations.add_message("char-001", "user", f"问题{index}")
         conversations.add_message("char-001", "assistant", f"回答{index}")
-    assembler = ContextAssembler(conversations, recent_turns=2)
+    assembler = ContextAssembler(conversations)
 
-    context = assembler.build("char-001", "当前问题")
+    context = asyncio.run(assembler.build("char-001", "当前问题"))
 
     history = [message["content"] for message in context.messages[1:-1]]
-    assert history == ["问题2", "回答2", "问题3", "回答3"]
+    assert len(history) == 24
+    assert history[0] == "问题0"
+    assert history[-2:] == ["问题11", "回答11"]
+    assert context.compressed is False
 
 
-def test_truncation_drops_oldest_history_and_keeps_current(tmp_path: Path) -> None:
+def test_no_8000_char_hard_cap(tmp_path: Path) -> None:
+    """20k+ 字符的完整历史在 256k 窗口内原样保留，不出现 8000 字符截断。"""
     conversations = _conversations(tmp_path)
-    for index in range(5):
-        conversations.add_message("char-001", "user", f"很长很长的旧消息{index}" * 8)
-        conversations.add_message("char-001", "assistant", f"很长很长的旧回答{index}" * 8)
-    assembler = ContextAssembler(conversations, max_chars=200)
+    long_text = "这是很重要的旧事，不能因为总长超过八千字符就丢掉。" * 80  # 约 2.2k 字符
+    for index in range(10):
+        conversations.add_message("char-001", "user", f"{index}:{long_text}")
+        conversations.add_message("char-001", "assistant", f"回应{index}：{long_text}")
+    assembler = ContextAssembler(conversations)
 
-    context = assembler.build("char-001", "当前问题")
+    context = asyncio.run(assembler.build("char-001", "当轮问题"))
 
-    assert context.truncated is True
-    assert sum(len(str(message["content"])) for message in context.messages) <= 200
-    assert context.messages[-1] == {"role": "user", "content": "当前问题"}
-    assert "旧消息0" not in str(context.messages)
-
-
-def test_truncation_drops_l3_before_persona(tmp_path: Path) -> None:
-    # 预算只够「人设 + 当轮输入」，L3 记忆块必须先被丢掉、人设保持完整。
-    budget = len(DEFAULT_PERSONA) + len("你好") + 2
-    assembler = ContextAssembler(_conversations(tmp_path), max_chars=budget)
-
-    context = assembler.build("char-001", "你好", [_candidate("很长的记忆内容" * 20)])
-
-    assert context.truncated is True
-    assert [message["role"] for message in context.messages] == ["system", "user"]
-    assert context.messages[0]["content"] == DEFAULT_PERSONA
-    assert context.messages[-1]["content"] == "你好"
+    full = "\n".join(str(message["content"]) for message in context.messages)
+    assert len(full) > 8000
+    assert context.compressed is False
+    assert all(f"{index}:{long_text}" in full for index in range(10))
+    assert context.observation["totalTokens"] <= 262144
 
 
-def test_persona_is_truncated_as_last_resort(tmp_path: Path) -> None:
-    assembler = ContextAssembler(_conversations(tmp_path), max_chars=20)
+def test_overflow_compresses_older_history_instead_of_dropping(tmp_path: Path) -> None:
+    conversations = _conversations(tmp_path)
+    for index in range(16):
+        conversations.add_message("char-001", "user", f"旧问题{index}：" + "内容" * 20)
+        conversations.add_message("char-001", "assistant", f"旧回答{index}：" + "内容" * 20)
+    conversations.add_message("char-001", "user", "最近的问题")
+    conversations.add_message("char-001", "assistant", "最近的回答")
 
-    context = assembler.build("char-001", "你好")
+    calls: list[tuple[str, int]] = []
 
-    assert context.truncated is True
-    assert sum(len(str(message["content"])) for message in context.messages) <= 20
-    assert context.messages[-1]["content"] == "你好"
+    async def fake_summarize(text: str, target_tokens: int) -> str:
+        calls.append((text, target_tokens))
+        return "用户与助手聊过很多旧话题（摘要）"
+
+    assembler = ContextAssembler(conversations, window_tokens=900)
+    context = asyncio.run(assembler.build("char-001", "这一轮问题", summarize=fake_summarize))
+
+    assert context.compressed is True
+    assert "history_older" in context.observation["compressedLayers"]
+    assert len(calls) == 1
+    assert calls[0][1] < estimate_tokens(calls[0][0])
+    assert "旧问题0" in calls[0][0]
+    assert "【更早的对话摘要】" in str(context.messages)
+    assert "用户与助手聊过很多旧话题（摘要）" in str(context.messages)
+    # 最近两轮和当轮原样在。
+    assert {"role": "user", "content": "最近的问题"} in context.messages
+    assert {"role": "assistant", "content": "最近的回答"} in context.messages
+    assert context.messages[-1] == {"role": "user", "content": "这一轮问题"}
+    assert context.observation["totalTokens"] <= 900
+
+
+def test_overflow_compresses_memory_block(tmp_path: Path) -> None:
+    long_memory = "记忆内容" * 120
+    calls: list[str] = []
+
+    async def fake_summarize(text: str, target_tokens: int) -> str:
+        calls.append(text)
+        return "[2026-12-10][remembered_fact][高] 压缩后的记忆"
+
+    assembler = ContextAssembler(_conversations(tmp_path), window_tokens=500)
+    context = asyncio.run(
+        assembler.build(
+            "char-001",
+            "你好",
+            [_candidate(long_memory)],
+            summarize=fake_summarize,
+        )
+    )
+
+    assert "memory" in context.observation["compressedLayers"]
+    assert calls and "[2026-12-10][remembered_fact]" in calls[0]
+    assert "压缩后的记忆" in str(context.messages)
+    assert context.observation["totalTokens"] <= 500
+
+
+def test_current_input_is_never_truncated(tmp_path: Path) -> None:
+    assembler = ContextAssembler(_conversations(tmp_path), window_tokens=100)
+    with pytest.raises(ContextOverflowError) as exc_info:
+        asyncio.run(assembler.build("char-001", "这一轮输入本身就很长" * 50))
+    assert "超过" in str(exc_info.value)
+
+
+def test_extractive_fallback_compresses_without_summarizer(tmp_path: Path) -> None:
+    conversations = _conversations(tmp_path)
+    for index in range(12):
+        conversations.add_message("char-001", "user", f"第{index}次约定：" + "明天再说。" * 15)
+        conversations.add_message("char-001", "assistant", "好的，我记住这个约定。" * 8)
+    assembler = ContextAssembler(conversations, window_tokens=800)
+
+    context = asyncio.run(assembler.build("char-001", "现在的问题"))
+
+    assert context.compressed is True
+    assert context.messages[-1] == {"role": "user", "content": "现在的问题"}
+    assert context.observation["totalTokens"] <= 800
 
 
 def test_default_persona_states_memory_capability() -> None:
-    """Demo 文案：人设必须写明会记住重要信息，且不得自述记不住/断片/重新认识。"""
+    """人设必须写明会记住重要信息，且不得自述记不住/断片/重新认识。"""
     assert "记住" in DEFAULT_PERSONA
     assert "重复自我介绍" in DEFAULT_PERSONA
     assert "编造" in DEFAULT_PERSONA
-    # 本地记忆持久：必须对用户说明记忆存在，不能声称会断片或重新认识。
     assert "记忆库" in DEFAULT_PERSONA
     assert "跨重启" in DEFAULT_PERSONA
     for negative in ("记不住", "忘记了", "不记得", "断片", "重新认识"):
@@ -148,3 +214,13 @@ def test_render_candidate_and_importance_labels() -> None:
         render_candidate(_candidate("她说下周三要去面试"))
         == "[2026-12-10][remembered_fact][高] 她说下周三要去面试"
     )
+
+
+def test_token_estimator_is_conservative_and_monotonic() -> None:
+    assert estimate_tokens("") == 0
+    assert estimate_tokens("你好" * 100) > 100
+    assert estimate_tokens("a" * 1000) > estimate_tokens("你" * 100)
+    assert estimate_tokens("你好世界") < estimate_tokens("你好世界你好世界")
+    assert estimate_messages_tokens(
+        [{"role": "user", "content": "你好"}, {"role": "user", "content": "你好"}]
+    ) == 2 * (estimate_tokens("你好") + 4)

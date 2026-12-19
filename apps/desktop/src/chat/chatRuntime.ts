@@ -17,15 +17,17 @@ import {
   type WsToolStatusEvent,
 } from "../api/wsClient";
 import { useChatStore } from "../store/chatStore";
+import { DEFAULT_CONTEXT_WINDOW_TOKENS, settingsRepository } from "../settings/settings";
 
 import { FeelingBlockFilter } from "./feelingFilter";
 
 /** P0 单角色（与 backend 的 characterId 约定一致）。 */
 export const CHAT_CHARACTER_ID = "lingxin";
-/** 默认上下文窗口；设置页暂未暴露，先与 E2E 测试保持一致。 */
-export const CHAT_CONTEXT_WINDOW_TOKENS = 8192;
+/** 读不到设置时的兜底窗口（token）；正常路径取设置里的 context_window_tokens。 */
+export const CHAT_CONTEXT_WINDOW_TOKENS = DEFAULT_CONTEXT_WINDOW_TOKENS;
 
 let client: ChatWsClient | null = null;
+let connectInFlight: Promise<void> | null = null;
 /** 每个回合一个过滤器：delta 是增量，必须跨帧保持状态。 */
 const filters = new Map<string, FeelingBlockFilter>();
 
@@ -119,11 +121,31 @@ export function connectChat(): void {
     }
     return;
   }
+  if (connectInFlight !== null) {
+    return;
+  }
   const store = useChatStore.getState();
   store.setPhase("connecting");
+  connectInFlight = openChatClient().finally(() => {
+    connectInFlight = null;
+  });
+}
+
+/** 先读一次设置里的上下文窗口，再建连接（读不到就用默认 256k 兜底）。 */
+async function openChatClient(): Promise<void> {
+  let contextWindowTokens = CHAT_CONTEXT_WINDOW_TOKENS;
+  try {
+    const snapshot = await settingsRepository.load();
+    contextWindowTokens = snapshot.context_window_tokens;
+  } catch {
+    // 设置读不到不阻塞连接；窗口用默认值，具体错误由聊天/设置页展示。
+  }
+  if (client !== null) {
+    return;
+  }
   client = new ChatWsClient({
     characterId: CHAT_CHARACTER_ID,
-    contextWindowTokens: CHAT_CONTEXT_WINDOW_TOKENS,
+    contextWindowTokens,
     handlers: {
       onOpen: handleOpen,
       onClose: handleClose,

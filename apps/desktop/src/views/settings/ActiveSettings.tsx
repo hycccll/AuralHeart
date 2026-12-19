@@ -1,5 +1,5 @@
 /** 设置页「当前生效配置」面板（T-S1 拆分），只读展示服务端快照。 */
-import type { SettingsSnapshot } from "../../settings/settings";
+import { contextWindowLabel, type SettingsSnapshot } from "../../settings/settings";
 
 export interface ActiveSettingsProps {
   snapshot: SettingsSnapshot | null;
@@ -22,6 +22,13 @@ export default function ActiveSettings({ snapshot }: ActiveSettingsProps) {
             <code className="text-slate-200">
               {snapshot.model.trim().length > 0 ? snapshot.model : "（未填写）"}
             </code>
+          </p>
+          <p>
+            上下文窗口：
+            <span className="text-slate-200">
+              {contextWindowLabel(snapshot.context_window_tokens)} tokens（
+              {snapshot.context_window_tokens}）
+            </span>
           </p>
           <p>
             密钥：

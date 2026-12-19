@@ -32,8 +32,10 @@ from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler, ContextOverflowError
 from context.compression import make_model_summarizer
 from emotion.feeling import FeelingsParser
+from intent.classifier import classify_intent
+from intent.quota import DEFAULT_QUOTA
 from memory.db import utc_now_iso
-from memory.retrieval import DEFAULT_INTENT, DEFAULT_TOP_K, Candidate, MemoryRetriever
+from memory.retrieval import Candidate, MemoryRetriever
 from memory.sessions import ConversationStore
 from memory.store import MemoryRecord, new_memory_id
 from memory.writeback import MemoryWriteback
@@ -282,8 +284,13 @@ def _retrieve_candidates(
     retriever = runtime.retriever
     if retriever is None or not session_id:
         return []
+    classification = classify_intent(user_text)
+    quota = DEFAULT_QUOTA.quota_for(classification.intent)
+    if quota <= 0:
+        logger.debug("intent=%s 不需要检索，跳过 L3", classification.intent)
+        return []
     try:
-        hits = retriever.retrieve(user_text, session_id, intent=DEFAULT_INTENT, k=DEFAULT_TOP_K)
+        hits = retriever.retrieve(user_text, session_id, intent=classification.intent, k=quota)
         if hits and hasattr(retriever, "mark_injected"):
             retriever.mark_injected([candidate.id for candidate in hits])
         return hits
@@ -327,18 +334,22 @@ def _submit_turn_memory(session: ClientSession, user_text: str, runtime: ChatRun
     session_id = session.character_id
     if writeback is None or not session_id or not user_text.strip():
         return
+    intent = classify_intent(user_text).intent
+    memory_type_by_intent = {"约定": "event", "事实": "fact", "偏好": "fact", "情绪": "emotion"}
+    importance_by_intent = {"约定": 0.7, "事实": 0.65, "偏好": 0.7, "情绪": 0.55}
+    memory_type = memory_type_by_intent.get(intent, "smalltalk")
+    importance = importance_by_intent.get(intent, 0.3)
     try:
         writeback.submit(
             MemoryRecord(
                 id=new_memory_id(),
                 session_id=session_id,
                 content=user_text,
-                # type/source_tag 走 memory.store 的白名单校验（MEMORY_TYPES /
-                # SOURCE_TAGS）；这里只用合法常量，非法值会在构造时被拒绝。
-                type="smalltalk",
+                # type 按意图粗分（后续的候选抽取/importance 评估会替换这版启发式）。
+                type=memory_type,
                 source_tag="remembered_fact",
                 created_at=utc_now_iso(),
-                importance=0.3,
+                importance=importance,
             )
         )
     except Exception:

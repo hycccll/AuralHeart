@@ -208,3 +208,31 @@ def test_chat_turn_writes_memory_after_done(tmp_path: Path) -> None:
     assert record.content == "你好"
     assert record.session_id == "char-001"
     assert record.source_tag == "remembered_fact"
+
+
+def test_chat_turn_memory_type_and_importance_follow_intent(tmp_path: Path) -> None:
+    upstream_app = support_chat.upstream(
+        support_chat.sse([support_chat.delta(content="记住啦"), support_chat.finish("stop")])
+    )
+    store = MemoryStore(Database(tmp_path / "memories.db"))
+    writeback = MemoryWriteback(store)
+    service = support_chat.make_settings(tmp_path)
+
+    def factory(config: ModelConfig) -> ModelProvider:
+        return ModelProvider(config, transport=httpx2.ASGITransport(app=upstream_app))
+
+    runtime = ChatRuntime(service, provider_factory=factory, writeback=writeback)
+
+    with (
+        support_chat.app_for(runtime) as client,
+        client.websocket_connect("/ws") as ws,
+    ):
+        support_chat.open_session(ws)
+        support_chat.send_chat(ws, "我最喜欢喝乌龙茶")
+        support_chat.drain_chat(ws)
+        record = _wait_for_recent(store, "char-001")
+
+    assert record is not None
+    assert record.content == "我最喜欢喝乌龙茶"
+    assert record.type == "fact"
+    assert record.importance >= 0.6

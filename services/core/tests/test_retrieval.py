@@ -152,7 +152,7 @@ def test_chat_injects_retrieved_memory_into_prompt(tmp_path: Path) -> None:
         client.websocket_connect("/ws") as ws,
     ):
         support_chat.open_session(ws)
-        support_chat.send_chat(ws, "面试")
+        support_chat.send_chat(ws, "还记得我面试的事吗")
         deltas, done = support_chat.drain_chat(ws)
 
     assert "".join(deltas) == "好的"
@@ -160,7 +160,7 @@ def test_chat_injects_retrieved_memory_into_prompt(tmp_path: Path) -> None:
     sent = provider.messages
     assert sent[0]["role"] == "system"
     assert "她说下周三要去面试" in str(sent[0]["content"])
-    assert sent[-1] == {"role": "user", "content": "面试"}
+    assert sent[-1] == {"role": "user", "content": "还记得我面试的事吗"}
 
 
 def test_chat_marks_memory_recalled_and_does_not_repeat_it_next_turn(tmp_path: Path) -> None:
@@ -174,11 +174,11 @@ def test_chat_marks_memory_recalled_and_does_not_repeat_it_next_turn(tmp_path: P
         client.websocket_connect("/ws") as ws,
     ):
         support_chat.open_session(ws)
-        support_chat.send_chat(ws, "面试")
+        support_chat.send_chat(ws, "还记得我面试的事吗")
         support_chat.drain_chat(ws)
         assert "她说下周三要去面试" in str(provider.messages)
 
-        support_chat.send_chat(ws, "面试")
+        support_chat.send_chat(ws, "还记得我面试的事吗")
         support_chat.drain_chat(ws)
 
     recalled = store.get("mem-1")
@@ -186,7 +186,7 @@ def test_chat_marks_memory_recalled_and_does_not_repeat_it_next_turn(tmp_path: P
     assert recalled.recall_count == 1
     assert recalled.content == "她说下周三要去面试"
     # 刚回忆过 → 下一轮被压制，不再重复注入。
-    assert provider.messages == [{"role": "user", "content": "面试"}]
+    assert provider.messages == [{"role": "user", "content": "还记得我面试的事吗"}]
 
 
 def test_chat_does_not_inject_other_session_memory(tmp_path: Path) -> None:
@@ -219,9 +219,9 @@ def test_retrieval_failure_does_not_break_reply(tmp_path: Path) -> None:
         client.websocket_connect("/ws") as ws,
     ):
         support_chat.open_session(ws)
-        support_chat.send_chat(ws, "你好")
+        support_chat.send_chat(ws, "还记得我面试的事吗")
         deltas, done = support_chat.drain_chat(ws)
 
     assert "".join(deltas) == "检索挂了也能聊"
     assert done["messageId"]
-    assert provider.messages == [{"role": "user", "content": "你好"}]
+    assert provider.messages == [{"role": "user", "content": "还记得我面试的事吗"}]

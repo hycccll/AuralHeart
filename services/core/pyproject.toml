@@ -11,6 +11,7 @@ dependencies = [
     # T2-1 ModelProvider 的 HTTP/SSE 客户端（httpx 的 pydantic 维护版；starlette
     # 1.x 的 TestClient 也依赖它，故运行时与测试共用同一实现）。
     "httpx2>=2.18.1",
+    "chromadb>=1.5",
 ]
 
 [dependency-groups]

@@ -2,6 +2,7 @@
 import { settingsRepository, type SettingsRepository } from "../settings/settings";
 
 import SettingsForm from "./settings/SettingsForm";
+import WeatherSection from "./settings/WeatherSection";
 
 export interface SettingsViewProps {
   /** 测试/后续替换实现；默认走 core 的 GET/PATCH /settings。 */
@@ -29,6 +30,7 @@ export default function SettingsView({ repository = settingsRepository }: Settin
       </header>
 
       <SettingsForm repository={repository} />
+      <WeatherSection />
     </main>
   );
 }

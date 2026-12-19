@@ -32,6 +32,7 @@ from app.cors import add_cors
 from app.debug_api import register_debug_routes
 from app.history_api import register_history_routes
 from app.memory_api import register_memory_routes
+from app.weather_api import register_weather_routes
 from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler
 from emotion.person import PersonStore
@@ -141,6 +142,7 @@ def create_app(
     register_memory_routes(app, memory_store)
     register_history_routes(app, runtime.conversations)
     register_character_routes(app, runtime.person_store)
+    register_weather_routes(app)
     register_debug_routes(app, runtime.settings, debug_store)
 
     hub = ConnectionHub()

@@ -71,6 +71,115 @@
   background: rgba(244, 214, 166, 0.18);
 }
 
+/* 天气 overlay：轻量动态反馈，不改底图，不影响 DOM UI */
+.weather-rain::after {
+  content: "";
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    107deg,
+    transparent 0 20px,
+    rgba(210, 230, 255, 0.15) 20px 21px,
+    transparent 21px 46px
+  );
+  background-size: 200px 200px;
+  opacity: 0.78;
+  animation: weather-rain-fall 0.55s linear infinite;
+}
+
+.weather-drizzle::after {
+  opacity: 0.4;
+  animation-duration: 1.05s;
+}
+
+.weather-snow::after {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle, rgba(255, 255, 255, 0.78) 1.1px, transparent 1.7px),
+    radial-gradient(circle, rgba(255, 255, 255, 0.45) 1.4px, transparent 2px);
+  background-size:
+    68px 68px,
+    111px 111px;
+  background-position:
+    0 0,
+    31px 19px;
+  opacity: 0.5;
+  animation: weather-snow-fall 22s linear infinite;
+}
+
+.weather-cloudy::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(36, 49, 68, 0.24), rgba(6, 10, 18, 0.08));
+}
+
+.weather-fog::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    120% 80% at 50% 30%,
+    rgba(176, 190, 205, 0.22),
+    rgba(8, 14, 26, 0.02) 65%
+  );
+}
+
+.weather-thunder::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #dbe8ff;
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: weather-flash 11s infinite;
+}
+
+@keyframes weather-rain-fall {
+  from {
+    transform: translate3d(0, -100px, 0);
+  }
+  to {
+    transform: translate3d(-72px, 120px, 0);
+  }
+}
+
+@keyframes weather-snow-fall {
+  from {
+    transform: translate3d(0, -40px, 0);
+  }
+  to {
+    transform: translate3d(24px, 90px, 0);
+  }
+}
+
+@keyframes weather-flash {
+  0%,
+  91%,
+  100% {
+    opacity: 0;
+  }
+  92% {
+    opacity: 0.16;
+  }
+  92.6% {
+    opacity: 0;
+  }
+  94.2% {
+    opacity: 0.1;
+  }
+  95% {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -101,7 +101,13 @@ function MessageBubble({ message }: { message: ChatMessage }) {
 }
 
 /** 聊天主界面（F2 / T2-5）：消息列表、流式渲染、停止、重试与连接状态。 */
-export default function ChatView({ timeLabel = "雨夜" }: { timeLabel?: string }) {
+export default function ChatView({
+  timeLabel = "雨夜",
+  weatherSummary = null,
+}: {
+  timeLabel?: string;
+  weatherSummary?: string | null;
+}) {
   const mood = useAppStore((state) => state.mood);
   const messages = useChatStore((state) => state.messages);
   const phase = useChatStore((state) => state.phase);
@@ -238,6 +244,12 @@ export default function ChatView({ timeLabel = "雨夜" }: { timeLabel?: string 
           书房
           <span className="text-slate-500">·</span>
           {timeLabel}
+          {weatherSummary ? (
+            <>
+              <span className="text-slate-500">·</span>
+              {weatherSummary}
+            </>
+          ) : null}
         </div>
         <p className="text-[10px] tracking-[0.22em] text-slate-500/80">AURALHEART · STUDY</p>
       </div>

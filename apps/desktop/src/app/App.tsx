@@ -2,13 +2,15 @@ import { useEffect, useState } from "react";
 
 import { connectChat } from "../chat/chatRuntime";
 import { loadInitialHistory } from "../chat/history";
-import { TIME_BANDS, useTimeOfDay } from "./timeOfDay";
 import CharacterStatusRail from "../components/CharacterStatusRail";
+import WeatherLayer from "../components/WeatherLayer";
+import { useWeatherStore } from "../store/weatherStore";
 import ChatView from "../views/ChatView";
 import DebugView from "../views/DebugView";
 import HomeView from "../views/HomeView";
 import MemoryView from "../views/MemoryView";
 import SettingsView from "../views/SettingsView";
+import { TIME_BANDS, useTimeOfDay } from "./timeOfDay";
 import { applySavedWindowSize } from "./windowSize";
 
 type View = "chat" | "memories" | "settings" | "status" | "debug";
@@ -76,12 +78,24 @@ function NavGlyph({ view }: { view: View }) {
 export default function App() {
   const [view, setView] = useState<View>("chat");
   const timeOfDay = useTimeOfDay();
+  const weather = useWeatherStore((state) => state.weather);
+  const weatherSummary = weather
+    ? `${weather.label}${weather.temperatureC !== null ? ` ${Math.round(weather.temperatureC)}°` : ""}`
+    : null;
 
   // 连接与历史加载在应用级建立并保持：切页不会断开重连。
   useEffect(() => {
     connectChat();
     void loadInitialHistory();
     void applySavedWindowSize();
+    useWeatherStore.getState().init();
+    const weatherTimer = window.setInterval(
+      () => {
+        void useWeatherStore.getState().refresh();
+      },
+      5 * 60 * 1000,
+    );
+    return () => window.clearInterval(weatherTimer);
   }, []);
 
   return (
@@ -101,6 +115,7 @@ export default function App() {
           />
         ))}
         <div className="stage-shade absolute inset-0" />
+        <WeatherLayer condition={weather?.condition ?? null} />
       </div>
 
       <header className="relative z-20 flex shrink-0 items-center justify-center px-3 pt-3">
@@ -135,7 +150,7 @@ export default function App() {
         <CharacterStatusRail />
         <div className="relative min-h-0 min-w-0 flex-1">
           {view === "chat" ? (
-            <ChatView timeLabel={timeOfDay.label} />
+            <ChatView timeLabel={timeOfDay.label} weatherSummary={weatherSummary} />
           ) : (
             <div className="flex h-full min-h-0 justify-center p-3 lg:p-4">
               <div className="glass-panel flex h-full min-h-0 w-full max-w-6xl flex-col overflow-hidden">

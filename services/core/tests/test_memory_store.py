@@ -175,3 +175,31 @@ def test_data_survives_restart(tmp_path: Path) -> None:
 
 def test_new_memory_id_is_unique() -> None:
     assert new_memory_id() != new_memory_id()
+
+
+def test_find_duplicate_normalizes_whitespace(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.add(_record(id="mem-origin"))
+
+    found = store.find_duplicate("char-001", "  她说 下周三要去面试。 ")
+
+    assert found is not None
+    assert found.id == "mem-origin"
+    assert store.find_duplicate("char-001", "完全不同的内容") is None
+    assert store.find_duplicate("char-002", "她说下周三要去面试") is None
+
+
+def test_refs_roundtrip_and_recall_grows_consolidation(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    original = _record(refs=("mem-source-a", "mem-source-b"))
+    store.add(original)
+    loaded = store.get("mem-1")
+    assert loaded is not None
+    assert loaded.refs == ("mem-source-a", "mem-source-b")
+
+    before_c = loaded.c
+    assert store.touch_recall("mem-1", "2026-12-19T12:00:00+00:00") is True
+    recalled = store.get("mem-1")
+    assert recalled is not None
+    assert recalled.recall_count == 1
+    assert recalled.c == pytest.approx(before_c + 0.15 * (1.0 - before_c))

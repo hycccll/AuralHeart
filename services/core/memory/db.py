@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS memories (
     importance REAL NOT NULL,
     reasoning  TEXT,
     feeling_json TEXT,
+    refs_json  TEXT,
     s          REAL NOT NULL DEFAULT 0.7,
     d0         REAL NOT NULL DEFAULT 0.8,
     e0         REAL NOT NULL DEFAULT 0.6,
@@ -97,6 +98,7 @@ def utc_now_iso() -> str:
 _MEMORY_COLUMN_MIGRATIONS: dict[str, str] = {
     "reasoning": "TEXT",
     "feeling_json": "TEXT",
+    "refs_json": "TEXT",
     "s": "REAL NOT NULL DEFAULT 0.7",
     "d0": "REAL NOT NULL DEFAULT 0.8",
     "e0": "REAL NOT NULL DEFAULT 0.6",

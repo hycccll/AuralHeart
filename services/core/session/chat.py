@@ -35,6 +35,7 @@ from emotion.feeling import FeelingsParser
 from intent.classifier import classify_intent
 from intent.quota import DEFAULT_QUOTA
 from memory.db import utc_now_iso
+from memory.extract import extract_memory_candidates
 from memory.retrieval import Candidate, MemoryRetriever
 from memory.sessions import ConversationStore
 from memory.store import MemoryRecord, new_memory_id
@@ -329,29 +330,24 @@ def _record_assistant_bubbles(
 
 
 def _submit_turn_memory(session: ClientSession, user_text: str, runtime: ChatRuntime) -> None:
-    """把本轮用户原文作为记忆候选异步写回；失败不影响已完成的回复。"""
+    """把本轮用户原文抽成记忆候选异步写回；失败不影响已完成的回复。"""
     writeback = runtime.writeback
     session_id = session.character_id
     if writeback is None or not session_id or not user_text.strip():
         return
-    intent = classify_intent(user_text).intent
-    memory_type_by_intent = {"约定": "event", "事实": "fact", "偏好": "fact", "情绪": "emotion"}
-    importance_by_intent = {"约定": 0.7, "事实": 0.65, "偏好": 0.7, "情绪": 0.55}
-    memory_type = memory_type_by_intent.get(intent, "smalltalk")
-    importance = importance_by_intent.get(intent, 0.3)
     try:
-        writeback.submit(
-            MemoryRecord(
-                id=new_memory_id(),
-                session_id=session_id,
-                content=user_text,
-                # type 按意图粗分（后续的候选抽取/importance 评估会替换这版启发式）。
-                type=memory_type,
-                source_tag="remembered_fact",
-                created_at=utc_now_iso(),
-                importance=importance,
+        for candidate in extract_memory_candidates(user_text):
+            writeback.submit(
+                MemoryRecord(
+                    id=new_memory_id(),
+                    session_id=session_id,
+                    content=candidate.content,
+                    type=candidate.type,
+                    source_tag="remembered_fact",
+                    created_at=utc_now_iso(),
+                    importance=candidate.importance,
+                )
             )
-        )
     except Exception:
         # 只记异常栈，不记原文。
         logger.exception("提交记忆写回失败（不影响回复）")

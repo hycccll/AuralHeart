@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -35,6 +36,9 @@ SOURCE_TAGS: tuple[str, ...] = (
     "reconstructed_detail",
     "inferred_detail",
 )
+
+#: 每次被注入上下文，C 的增量 η：C ← C + η·(1−C)
+RECALL_C_ETA = 0.15
 
 
 class MemoryExistsError(ValueError):
@@ -54,6 +58,8 @@ class MemoryRecord:
     importance: float = 0.5
     reasoning: str | None = None
     feeling: dict[str, float | str] | None = None
+    #: 重建/推断条目的来源原条目 id（原文不被替换）
+    refs: tuple[str, ...] = ()
     #: 六变量初始值（读取时派生；不回写原文）
     s: float = 0.7
     d0: float = 0.8
@@ -110,8 +116,9 @@ class MemoryStore:
                 connection.execute(
                     "INSERT INTO memories"
                     "(id, session_id, content, type, source_tag, created_at, importance, "
-                    "reasoning, feeling_json, s, d0, e0, c, i, f0, last_recalled_at, recall_count) "
-                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "reasoning, feeling_json, refs_json, s, d0, e0, c, i, f0, "
+                    "last_recalled_at, recall_count) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         record.id,
                         record.session_id,
@@ -124,6 +131,7 @@ class MemoryStore:
                         json.dumps(record.feeling, ensure_ascii=False)
                         if record.feeling is not None
                         else None,
+                        json.dumps(list(record.refs), ensure_ascii=False) if record.refs else None,
                         record.s,
                         record.d0,
                         record.e0,
@@ -198,6 +206,16 @@ class MemoryStore:
         finally:
             connection.close()
 
+    def find_duplicate(self, session_id: str, content: str) -> MemoryRecord | None:
+        """写回去重：同 session 内规范化文本完全相同的已有记忆（不改原文）。"""
+        normalized = normalize_memory_text(content)
+        if not normalized:
+            return None
+        for record in self.all(session_id):
+            if normalize_memory_text(record.content) == normalized:
+                return record
+        return None
+
     def search(self, query: str, session_id: str, k: int = 5) -> list[MemoryRecord]:
         """按关键词/字符重叠做简易相似度召回（同一 session 内，score > 0）。"""
         return [record for record, _score_value in self.search_scored(query, session_id, k)]
@@ -227,14 +245,14 @@ class MemoryStore:
         return scored if k is None else scored[:k]
 
     def touch_recall(self, memory_id: str, at_iso: str) -> bool:
-        """记一次“被注入上下文”：只动召回元数据，永不改原文/内容。"""
+        """记一次“被注入上下文”：召回计数、压制时间戳与 C（巩固）增长；不改原文。"""
         connection = self._database.connect()
         try:
             with connection:
                 cursor = connection.execute(
-                    "UPDATE memories SET recall_count = recall_count + 1, last_recalled_at = ? "
-                    "WHERE id = ?",
-                    (at_iso, memory_id),
+                    "UPDATE memories SET recall_count = recall_count + 1, last_recalled_at = ?, "
+                    "c = MIN(1.0, c + ? * (1.0 - c)) WHERE id = ?",
+                    (at_iso, RECALL_C_ETA, memory_id),
                 )
                 return cursor.rowcount > 0
         finally:
@@ -252,6 +270,7 @@ def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
         importance=float(row["importance"]),
         reasoning=str(row["reasoning"]) if row["reasoning"] is not None else None,
         feeling=json.loads(row["feeling_json"]) if row["feeling_json"] else None,
+        refs=tuple(json.loads(row["refs_json"])) if row["refs_json"] else (),
         s=float(row["s"]),
         d0=float(row["d0"]),
         e0=float(row["e0"]),
@@ -273,3 +292,11 @@ def score_text(query: str, content: str) -> float:
     coverage = hits / len(chars)
     whole = 1.0 if query in haystack else 0.0
     return min(1.0, coverage * 0.6 + whole * 0.4)
+
+
+_DEDUPE_PUNCT = re.compile(r"[\s。.!！?？,，;；:：、]+")
+
+
+def normalize_memory_text(text: str) -> str:
+    """去重用的规范化：去空白与常见标点、忽略大小写（不用于展示）。"""
+    return _DEDUPE_PUNCT.sub("", text).casefold()

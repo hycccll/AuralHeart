@@ -9,8 +9,6 @@ import {
   sendChatMessage,
 } from "../chat/chatRuntime";
 import { loadEarlierHistory, loadInitialHistory } from "../chat/history";
-import CharacterPlaceholder from "../components/CharacterPlaceholder";
-import { StatusBadge, type BadgeTone } from "../components/StatusBadge";
 import { settingsRepository } from "../settings/settings";
 import { MOOD_LABELS, useAppStore } from "../store/appStore";
 import { describeToolActivity, useChatStore, type ChatMessage } from "../store/chatStore";
@@ -21,14 +19,6 @@ const PHASE_TEXT: Record<WsPhase, string> = {
   open: "已连接",
   reconnecting: "重连中…",
   closed: "已断开",
-};
-
-const PHASE_TONE: Record<WsPhase, BadgeTone> = {
-  idle: "neutral",
-  connecting: "warn",
-  open: "ok",
-  reconnecting: "warn",
-  closed: "error",
 };
 
 const MESSAGE_STATUS_TEXT: Partial<Record<ChatMessage["status"], string>> = {
@@ -43,10 +33,10 @@ function MessageBubble({ message }: { message: ChatMessage }) {
   return (
     <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
       <div
-        className={`max-w-[85%] rounded-2xl border px-4 py-2.5 text-sm leading-relaxed ${
+        className={`max-w-[86%] rounded-2xl px-4 py-2.5 text-[13.5px] leading-relaxed backdrop-blur-sm ${
           isUser
-            ? "border-glow-400/30 bg-glow-400/10 text-slate-100"
-            : "border-night-700 bg-night-900/80 text-slate-200"
+            ? "rounded-br-md border border-glow-400/25 bg-glow-400/[0.16] text-[#fff3dd]"
+            : "rounded-bl-md border border-white/[0.07] bg-white/[0.045] text-[#e9e3d7]"
         }`}
       >
         {message.text.length > 0 ? (
@@ -90,10 +80,10 @@ function MessageBubble({ message }: { message: ChatMessage }) {
                 return (
                   <div
                     key={`${message.id}-tool-${callIndex}`}
-                    className="rounded-lg border border-night-700/70 bg-night-950/60 px-2 py-1.5"
+                    className="rounded-lg border border-white/[0.08] bg-black/20 px-2 py-1.5"
                   >
                     <div className="text-glow-300">{name}</div>
-                    <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-slate-500">
+                    <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-slate-400">
                       参数：{args || "（空）"}
                     </pre>
                     <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-slate-300">
@@ -127,6 +117,7 @@ export default function ChatView() {
   const historyHasMore = useChatStore((state) => state.historyHasMore);
 
   const [draft, setDraft] = useState("");
+  const [dockCollapsed, setDockCollapsed] = useState(false);
   /** 空态文案依据：GET /settings 是否已填 base_url/model（每次进入聊天页重新读）。 */
   const [settingsState, setSettingsState] = useState<ChatSettingsState>("unknown");
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -216,64 +207,120 @@ export default function ChatView() {
     (message) => message.role === "assistant" && message.status === "streaming",
   );
 
+  if (dockCollapsed) {
+    return (
+      <main className="flex h-full w-full items-end justify-end p-4 lg:p-5">
+        <button
+          type="button"
+          onClick={() => setDockCollapsed(false)}
+          aria-label="展开对话"
+          className="glass-panel flex items-center gap-3 rounded-full py-2.5 pl-2.5 pr-4 text-sm text-[#f4ead8] transition hover:brightness-110"
+        >
+          <span className="flex h-9 w-9 items-center justify-center rounded-full border border-glow-400/30 bg-glow-400/10 font-serif text-base text-glow-300">
+            澄
+          </span>
+          <span className="text-left">
+            <span className="block text-[12px] tracking-[0.18em]">展开对话</span>
+            <span className="block text-[10px] text-slate-400">
+              {streaming ? "正在回复…" : `${PHASE_TEXT[phase]} · ${MOOD_LABELS[mood]}`}
+            </span>
+          </span>
+        </button>
+      </main>
+    );
+  }
+
   return (
-    <main className="mx-auto flex h-full w-full max-w-3xl flex-col px-6 py-4">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-night-700 pb-3">
-        <div className="flex items-center gap-3">
-          <span className="text-xl tracking-[0.2em] text-glow-300">澄音</span>
-          <StatusBadge tone={PHASE_TONE[phase]}>{PHASE_TEXT[phase]}</StatusBadge>
-          <span className="text-[11px] text-slate-500">· {MOOD_LABELS[mood]}</span>
+    <main className="flex h-full min-h-0 w-full gap-4 px-3 py-3 lg:justify-end lg:gap-5 lg:px-5 lg:py-5">
+      <div className="hidden min-h-0 min-w-0 flex-1 flex-col justify-between lg:flex">
+        <div className="flex items-center gap-2 self-start rounded-full border border-white/10 bg-[#06101e]/45 px-3 py-1.5 text-[11px] tracking-wide text-slate-300 backdrop-blur-md">
+          <span className="h-1.5 w-1.5 rounded-full bg-glow-400" />
+          夜色书房
+          <span className="text-slate-500">·</span>
+          雨夜
         </div>
-        <div className="flex items-center gap-2 text-[11px] text-slate-500">
-          {phase === "reconnecting" ? <span>连接断开，正在自动重连…</span> : null}
-          {phase === "closed" || phase === "idle" ? (
+        <p className="text-[10px] tracking-[0.22em] text-slate-500/80">AURALHEART · NIGHT STUDY</p>
+      </div>
+
+      <section
+        aria-label="对话"
+        className="glass-panel relative flex h-full min-h-0 w-full max-w-[560px] flex-col overflow-hidden rounded-[28px] lg:w-[540px] lg:shrink-0"
+      >
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-5 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full border border-glow-400/30 bg-glow-400/10 font-serif text-lg text-glow-300">
+              澄
+            </div>
+            <div>
+              <h1 className="font-serif text-xl leading-none tracking-[0.2em] text-[#f4ead8]">
+                澄音
+              </h1>
+              <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    phase === "open" ? "bg-emerald-300" : "bg-amber-300"
+                  }`}
+                />
+                {PHASE_TEXT[phase]} · {MOOD_LABELS[mood]}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 text-[11px] text-slate-500">
+            {phase === "reconnecting" ? <span>连接断开，正在自动重连…</span> : null}
+            {phase === "closed" || phase === "idle" ? (
+              <button
+                type="button"
+                onClick={() => connectChat()}
+                className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+              >
+                重新连接
+              </button>
+            ) : null}
             <button
               type="button"
-              onClick={() => connectChat()}
-              className="rounded border border-night-700 px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+              onClick={() => setDockCollapsed(true)}
+              aria-label="收起对话坞"
+              title="收起对话，看看房间"
+              className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-slate-400 transition hover:border-glow-400/40 hover:text-glow-300"
             >
-              重新连接
+              收起
             </button>
-          ) : null}
-        </div>
-      </header>
-
-      <div className="flex min-h-0 flex-1 gap-4">
-        <aside className="shrink-0 self-start pt-4">
-          <CharacterPlaceholder />
-        </aside>
+          </div>
+        </header>
 
         <div
           ref={listRef}
-          className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto py-4"
+          className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4"
           role="log"
           aria-label="对话记录"
           aria-live="polite"
         >
           {messages.length === 0 && historyLoading === "initial" ? (
-            <p className="py-10 text-center text-sm text-slate-500">正在读取历史记录…</p>
+            <p className="py-12 text-center text-sm text-slate-400">正在读取历史记录…</p>
           ) : messages.length === 0 && historyError ? (
-            <div className="mx-auto max-w-md space-y-2 py-10 text-center text-sm text-slate-500">
+            <div className="mx-auto max-w-md space-y-2 py-12 text-center text-sm text-slate-400">
               <p role="alert" className="text-amber-300">
                 历史记录加载失败：{historyError}
               </p>
               <button
                 type="button"
                 onClick={() => void loadInitialHistory()}
-                className="rounded border border-night-700 px-3 py-1 text-xs text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+                className="rounded-full border border-white/10 px-3 py-1 text-xs text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
               >
                 重试加载历史
               </button>
             </div>
           ) : messages.length === 0 ? (
-            <div className="mx-auto max-w-md space-y-2 py-10 text-center text-sm text-slate-500">
-              <p>她还没完全醒来，但已经在听你说话了。</p>
+            <div className="mx-auto max-w-md space-y-2 py-12 text-center text-sm text-slate-400">
+              <p className="font-serif text-base text-[#e9dcc4]">
+                她还没完全醒来，但已经在听你说话了。
+              </p>
               <p className={settingsState === "missing" ? "text-amber-300/80" : "text-slate-500"}>
                 {chatEmptyText(settingsState)}
               </p>
               {settingsState === "missing" ? (
-                <p className="text-[11px] text-slate-600">
-                  打开顶栏「设置」，填写 base_url 与模型名并保存即可。
+                <p className="text-[11px] text-slate-500">
+                  打开左侧「设置」，填写 base_url 与模型名并保存即可。
                 </p>
               ) : null}
             </div>
@@ -290,7 +337,7 @@ export default function ChatView() {
                       <button
                         type="button"
                         onClick={handleRetryHistory}
-                        className="rounded border border-night-700 px-2 py-0.5 text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+                        className="rounded-full border border-white/10 px-2.5 py-0.5 text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
                       >
                         重试
                       </button>
@@ -300,7 +347,7 @@ export default function ChatView() {
                     <button
                       type="button"
                       onClick={handleLoadEarlier}
-                      className="rounded border border-night-700 px-2 py-0.5 text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+                      className="rounded-full border border-white/10 bg-white/[0.035] px-3 py-1 text-slate-300 transition hover:border-glow-400/40 hover:text-glow-300"
                     >
                       加载更早的消息
                     </button>
@@ -313,84 +360,88 @@ export default function ChatView() {
             </>
           )}
         </div>
-      </div>
 
-      {streaming && !hasStreamingBubble ? (
-        <p className="pb-1 text-[11px] text-slate-500">对方正在输入…</p>
-      ) : null}
-      {toolLine ? <p className="pb-1 text-[11px] text-glow-300">{toolLine}</p> : null}
-      {notice ? <p className="pb-2 text-[11px] text-amber-300">{notice}</p> : null}
+        <div className="border-t border-white/[0.07] px-4 pb-3 pt-2.5">
+          {streaming && !hasStreamingBubble ? (
+            <p className="pb-1 text-[11px] text-slate-400">对方正在输入…</p>
+          ) : null}
+          {toolLine ? <p className="pb-1 text-[11px] text-glow-300">{toolLine}</p> : null}
+          {notice ? <p className="pb-2 text-[11px] text-amber-300">{notice}</p> : null}
 
-      {error ? (
-        <div
-          role="alert"
-          className="mb-2 flex items-start justify-between gap-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
-        >
-          <div className="space-y-0.5">
-            <p className="font-medium">
-              {error.label}
-              <span className="ml-2 text-[10px] text-rose-300/70">code: {error.code}</span>
-            </p>
-            <p className="text-[11px] text-rose-200/80">{error.message}</p>
-            {error.retryable ? (
-              <p className="text-[11px] text-rose-200/70">该错误可重试：点「重试上一条」。</p>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            onClick={() => clearError()}
-            aria-label="关闭错误提示"
-            className="rounded px-1.5 py-0.5 text-rose-200/70 transition hover:bg-rose-500/20 hover:text-rose-100"
-          >
-            ×
-          </button>
-        </div>
-      ) : null}
-
-      <form className="space-y-2 border-t border-night-700 pt-3" onSubmit={handleSubmit}>
-        <textarea
-          id="chat-input"
-          name="message"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={handleKeyDown}
-          rows={2}
-          placeholder="对澄音说点什么…（Enter 发送，Shift+Enter 换行）"
-          className="w-full resize-none rounded-xl border border-night-700 bg-night-950/80 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-glow-400/70 focus:outline-none focus:ring-1 focus:ring-glow-400/40"
-        />
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-[11px] text-slate-600">
-            {phase === "open" ? "连接正常" : `${PHASE_TEXT[phase]}；未连接时发送会给出可读错误`}
-          </p>
-          <div className="flex items-center gap-2">
-            {canRetry ? (
-              <button
-                type="button"
-                onClick={() => retryLastMessage()}
-                className="rounded-full border border-night-700 px-4 py-1.5 text-xs text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
-              >
-                重试上一条
-              </button>
-            ) : null}
-            {streaming ? (
-              <button
-                type="button"
-                onClick={() => cancelCurrentTurn()}
-                className="rounded-full border border-rose-500/40 bg-rose-500/10 px-5 py-1.5 text-xs text-rose-200 transition hover:bg-rose-500/20"
-              >
-                停止
-              </button>
-            ) : null}
-            <button
-              type="submit"
-              disabled={draft.trim().length === 0}
-              className="rounded-full bg-glow-400/15 px-5 py-1.5 text-xs text-glow-300 ring-1 ring-inset ring-glow-400/40 transition hover:bg-glow-400/25 disabled:cursor-not-allowed disabled:opacity-40"
+          {error ? (
+            <div
+              role="alert"
+              className="mb-2 flex items-start justify-between gap-3 rounded-xl border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200"
             >
-              发送
-            </button>
-          </div>
+              <div className="space-y-0.5">
+                <p className="font-medium">
+                  {error.label}
+                  <span className="ml-2 text-[10px] text-rose-300/70">code: {error.code}</span>
+                </p>
+                <p className="text-[11px] text-rose-200/80">{error.message}</p>
+                {error.retryable ? (
+                  <p className="text-[11px] text-rose-200/70">该错误可重试：点「重试上一条」。</p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={() => clearError()}
+                aria-label="关闭错误提示"
+                className="rounded px-1.5 py-0.5 text-rose-200/70 transition hover:bg-rose-500/20 hover:text-rose-100"
+              >
+                ×
+              </button>
+            </div>
+          ) : null}
+
+          <form className="space-y-2" onSubmit={handleSubmit}>
+            <textarea
+              id="chat-input"
+              name="message"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={handleKeyDown}
+              rows={2}
+              placeholder="想跟澄音说什么…（Enter 发送，Shift+Enter 换行）"
+              className="w-full resize-none rounded-2xl border border-white/10 bg-black/25 px-3.5 py-2.5 text-sm text-[#f0eadf] placeholder:text-slate-500 focus:border-glow-400/60 focus:outline-none focus:ring-2 focus:ring-glow-400/15"
+            />
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[10px] text-slate-500">
+                {phase === "open"
+                  ? "Enter 发送 · Shift+Enter 换行"
+                  : `${PHASE_TEXT[phase]}；未连接时发送会给出可读错误`}
+              </p>
+              <div className="flex items-center gap-2">
+                {canRetry ? (
+                  <button
+                    type="button"
+                    onClick={() => retryLastMessage()}
+                    className="rounded-full border border-white/10 px-4 py-1.5 text-xs text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+                  >
+                    重试上一条
+                  </button>
+                ) : null}
+                {streaming ? (
+                  <button
+                    type="button"
+                    onClick={() => cancelCurrentTurn()}
+                    className="rounded-full border border-rose-400/30 bg-rose-400/10 px-4 py-1.5 text-xs text-rose-200 transition hover:bg-rose-400/20"
+                  >
+                    停止
+                  </button>
+                ) : null}
+                <button
+                  type="submit"
+                  disabled={draft.trim().length === 0}
+                  className="rounded-full bg-glow-400 px-5 py-1.5 text-xs font-medium text-[#1a1308] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  发送
+                </button>
+              </div>
+            </div>
+          </form>
         </div>
-      </form>
+      </section>
     </main>
   );
 }

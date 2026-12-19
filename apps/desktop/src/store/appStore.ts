@@ -20,6 +20,7 @@ export interface AppState {
   /** 最近一次打招呼的时间戳（毫秒），null 表示还没打过 */
   lastGreetingAt: number | null;
   greet: () => void;
+  setMood: (mood: Mood) => void;
   setConnection: (connection: CoreConnection) => void;
 }
 
@@ -41,6 +42,7 @@ export const useAppStore = create<AppState>()((set) => ({
         lastGreetingAt: Date.now(),
       };
     }),
+  setMood: (mood) => set({ mood }),
   setConnection: (connection) => set({ connection }),
 }));
 

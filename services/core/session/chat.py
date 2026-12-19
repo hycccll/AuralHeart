@@ -32,6 +32,7 @@ from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler, ContextOverflowError
 from context.compression import make_model_summarizer
 from emotion.feeling import FeelingsParser
+from emotion.person import PersonStore, emotion_state_fields
 from intent.classifier import classify_intent
 from intent.quota import DEFAULT_QUOTA
 from memory.db import utc_now_iso
@@ -45,9 +46,13 @@ from protocol import (
     ChatDeltaPayload,
     ChatDone,
     ChatDonePayload,
+    EmotionState,
+    EmotionUpdate,
+    EmotionUpdatePayload,
     ErrorCode,
     ErrorMessage,
     ErrorPayload,
+    Feeling,
 )
 from providers.errors import ModelError
 from providers.provider import ModelConfig, ModelProvider
@@ -64,6 +69,14 @@ PROACTIVE_IDLE_NUDGE = (
     "【主动发起】此刻没有新的用户消息。你有一阵子没和对方说话了；如果你想主动打个招呼、"
     "分享一个念头或轻轻问一句，就像平时一样发 1–2 条短消息。不要催促、不要责怪对方没回；"
     "如果不知道说什么，就说一句自然的问候。"
+)
+
+#: 仅 PersonStore 启用时追加在本轮末尾：长对话里历史缺少 feeling 块会削弱格式遵循。
+FEELING_FORMAT_REMINDER = (
+    "格式要求：这条回复的最后必须附上一个隐藏自评块，格式严格为 "
+    '<!--feeling {"emotion":"简短情绪词","trust":0.0,"attachment":0.0,'
+    '"security":0.0,"connection":0.0}--> '
+    "四个数在 0–1 之间，表示本轮你对用户的信任、依恋、安全感、连接感；只写这一个块，不要省略。"
 )
 
 
@@ -95,6 +108,7 @@ class ChatRuntime:
         retriever: MemoryRetriever | None = None,
         conversations: ConversationStore | None = None,
         assembler: ContextAssembler | None = None,
+        person_store: PersonStore | None = None,
     ) -> None:
         self.settings = settings
         self._provider_factory = provider_factory
@@ -105,6 +119,8 @@ class ChatRuntime:
         #: T3-3 会话历史（L4）与上下文装配；None 时退回最小 messages 列表。
         self.conversations = conversations
         self.assembler = assembler
+        #: M5-1 最小 PersonModel（trust/attachment）；None 时不更新状态、不发 emotion.update。
+        self.person_store = person_store
 
     def create_provider(self) -> StreamingProvider:
         """按当前设置创建 provider（设置缺失抛 ``SettingsError``）。"""
@@ -112,6 +128,32 @@ class ChatRuntime:
         if self._provider_factory is None:
             return ModelProvider(config)
         return self._provider_factory(config)
+
+
+async def _publish_emotion(
+    session: ClientSession,
+    turn: Turn,
+    feeling: Feeling,
+    runtime: ChatRuntime,
+) -> None:
+    """M5-1：feeling 投影到 PersonStore → 发 emotion.update；失败不影响已生成的回复。"""
+    store = runtime.person_store
+    if store is None or not session.character_id:
+        return
+    try:
+        store.apply(session.character_id, feeling)
+        await session.send(
+            EmotionUpdate(
+                type="emotion.update",
+                payload=EmotionUpdatePayload(
+                    state=EmotionState(**emotion_state_fields(feeling)),
+                    feeling=feeling,
+                ),
+            ),
+            turn.trace_id,
+        )
+    except Exception:
+        logger.exception("情绪状态更新或 emotion.update 发送失败（不影响回复）")
 
 
 async def stream_turn(
@@ -192,8 +234,8 @@ async def stream_turn(
         await close_bubble()
         feeling = parser.finish()
         if feeling is not None:
-            # TODO(T5-2): feeling → PersonModel / emotion.update。
             logger.debug("本轮 feeling emotion=%s", feeling.emotion)
+            await _publish_emotion(session, turn, feeling, runtime)
         message_ids = [message_id for message_id, _text in bubbles]
         reply_message_id = message_ids[-1] if message_ids else new_message_id()
         await session.send(
@@ -254,6 +296,7 @@ async def _build_messages(
     candidates = _retrieve_candidates(session_id, "\n".join(user_texts), runtime)
     if runtime.assembler is not None and session_id:
         settings = runtime.settings.snapshot()
+        person = runtime.person_store.get(session_id) if runtime.person_store is not None else None
         assembled = await runtime.assembler.build(
             session_id,
             user_texts,
@@ -262,10 +305,13 @@ async def _build_messages(
             recent_turns=settings.recent_turns,
             exclude_turn_id=turn_id,
             summarize=make_model_summarizer(provider),
+            person=person,
         )
         assembled_messages = list(assembled.messages)
         if proactive:
             assembled_messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
+        if runtime.person_store is not None:
+            assembled_messages.append({"role": "system", "content": FEELING_FORMAT_REMINDER})
         return assembled_messages, assembled.observation
     messages: list[dict[str, object]] = [{"role": "user", "content": text} for text in user_texts]
     if candidates:
@@ -275,6 +321,8 @@ async def _build_messages(
         )
     if proactive:
         messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
+    if runtime.person_store is not None:
+        messages.append({"role": "system", "content": FEELING_FORMAT_REMINDER})
     return messages, None
 
 

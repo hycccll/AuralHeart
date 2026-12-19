@@ -16,7 +16,6 @@ import httpx2
 
 from tests.support_chat import (
     app_for,
-    expect_error,
     open_session,
     runtime,
     send_chat,
@@ -72,7 +71,16 @@ def test_cancel_interrupts_upstream_stream(tmp_path: Path) -> None:
                 "traceId": "trace-cancel-ack",
             }
         )
-        cancelled = expect_error(ws, "trace-cancel-ack")
+        # 取消处理前已排队的 delta 可能先到；跳过并确认它们仍属于同一 turn。
+        while True:
+            message = ws.receive_json()
+            if message["type"] == "chat.delta":
+                assert message["payload"]["turnId"] == turn_id
+                continue
+            assert message["traceId"] == "trace-cancel-ack", message
+            assert message["type"] == "error", message
+            cancelled = message["payload"]
+            break
         assert cancelled["code"] == "cancelled"
 
         # 取消后上游连接必须被真正关闭（httpx 调用了 stream.aclose）。

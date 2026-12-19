@@ -30,6 +30,7 @@ from app.cors import add_cors
 from app.memory_api import register_memory_routes
 from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler
+from emotion.person import PersonStore
 from memory.db import Database, default_db_path
 from memory.retrieval import MemoryRetriever
 from memory.semantic import ChromaSemanticIndex
@@ -123,6 +124,7 @@ def create_app(
             ),
             conversations=conversations,
             assembler=ContextAssembler(conversations),
+            person_store=PersonStore(database),
         )
     app.state.chat_runtime = runtime
     app.state.memory_store = memory_store

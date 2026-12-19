@@ -11,6 +11,7 @@ import {
 import CharacterPlaceholder from "../components/CharacterPlaceholder";
 import { StatusBadge, type BadgeTone } from "../components/StatusBadge";
 import { settingsRepository } from "../settings/settings";
+import { MOOD_LABELS, useAppStore } from "../store/appStore";
 import { describeToolActivity, useChatStore, type ChatMessage } from "../store/chatStore";
 
 const PHASE_TEXT: Record<WsPhase, string> = {
@@ -82,6 +83,7 @@ function MessageBubble({ message }: { message: ChatMessage }) {
 
 /** 聊天主界面（F2 / T2-5）：消息列表、流式渲染、停止、重试与连接状态。 */
 export default function ChatView() {
+  const mood = useAppStore((state) => state.mood);
   const messages = useChatStore((state) => state.messages);
   const phase = useChatStore((state) => state.phase);
   const streaming = useChatStore((state) => state.streaming);
@@ -159,6 +161,7 @@ export default function ChatView() {
         <div className="flex items-center gap-3">
           <span className="text-xl tracking-[0.2em] text-glow-300">澄音</span>
           <StatusBadge tone={PHASE_TONE[phase]}>{PHASE_TEXT[phase]}</StatusBadge>
+          <span className="text-[11px] text-slate-500">· {MOOD_LABELS[mood]}</span>
         </div>
         <div className="flex items-center gap-2 text-[11px] text-slate-500">
           {phase === "reconnecting" ? <span>连接断开，正在自动重连…</span> : null}

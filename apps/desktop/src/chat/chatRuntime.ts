@@ -17,6 +17,8 @@ import {
   type WsOpenEvent,
   type WsToolStatusEvent,
 } from "../api/wsClient";
+import type { EmotionUpdatePayload } from "../api/protocolTypes";
+import { useAppStore, type Mood } from "../store/appStore";
 import { useChatStore } from "../store/chatStore";
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, settingsRepository } from "../settings/settings";
 
@@ -111,6 +113,21 @@ function handleToolStatus(event: WsToolStatusEvent): void {
   useChatStore.getState().noteToolStatus(event.turnId, event.tool, event.state);
 }
 
+function moodFromEmotion(emotion: string): Mood {
+  const label = emotion.toLowerCase();
+  if (
+    /(joy|happy|warm|love|grateful|thank|trust|开心|高兴|温暖|感谢|喜欢|幸福|满足|亲近)/.test(label)
+  ) {
+    return "warm";
+  }
+  if (/(curious|interest|好奇|兴趣)/.test(label)) return "curious";
+  return "calm";
+}
+
+function handleEmotion(event: EmotionUpdatePayload): void {
+  useAppStore.getState().setMood(moodFromEmotion(event.state.moodLabel));
+}
+
 function handleError(event: WsErrorEvent): void {
   const store = useChatStore.getState();
   if (event.code === "cancelled") {
@@ -169,6 +186,7 @@ async function openChatClient(): Promise<void> {
       onDone: handleDone,
       onInterrupted: handleInterrupt,
       onToolStatus: handleToolStatus,
+      onEmotion: handleEmotion,
       onError: handleError,
     },
   });

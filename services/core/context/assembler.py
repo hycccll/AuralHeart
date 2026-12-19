@@ -3,7 +3,7 @@
 - **没有字符硬上限**：窗口来自用户设置（contextWindowTokens），由聊天运行时传入。
 - **历史只带最近 recent_turns 轮**（设置项，默认 8 轮）：不按窗口“装得下就全带”，
   避免每轮 token 费用随窗口变大而暴增；轮数动态可配。
-- 未超窗时原样装配：L1 人设 → L3 记忆 → L4 最近数轮 → L5 当轮；L2 等 M5 接入。
+- 未超窗时原样装配：L1 人设（+ M5-1 关系语气行）→ L3 记忆 → L4 最近数轮 → L5 当轮。
 - 超窗压缩是**小窗口模型的特调兜底**：大窗口模型带上最近数轮通常远用不到。
   万一仍超窗，从低优先级到高优先级逐层压缩（摘要），不丢弃整层、不截断 L5：
   1) L4 更早轮次（最近两轮之外）合成「更早的对话摘要」；
@@ -25,6 +25,7 @@ from typing import Any
 from config.settings import DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_RECENT_TURNS
 from context.compression import MIN_SUMMARY_TOKENS, Summarizer, summarize_text
 from context.tokens import estimate_message_tokens, estimate_messages_tokens, estimate_tokens
+from emotion.person import PersonState
 from memory.retrieval import Candidate
 from memory.sessions import ConversationStore
 
@@ -40,7 +41,30 @@ DEFAULT_PERSONA = (
     "被问到记忆能力时按此如实回答，不要否定自己的记忆，也不要把用户当成第一次见面。"
     "聊天时像发消息一样自然：通常分成 1–4 条短消息，相邻两条之间单独一行写 |||；"
     "不要用问答模板或长篇说明，一次只说该说的；只有一条消息时不要写分隔符。"
+    "每轮回复全部结束后，另起一行附一个隐藏自评块（不会显示给用户）："
+    '<!--feeling {"emotion":"简短情绪词","trust":0.5,"attachment":0.5,'
+    '"security":0.5,"connection":0.5}-->'
+    "；四个数在 0–1 之间，依次是你这轮对用户的信任、依恋、安全感、连接感，"
+    "按真实感受填写，只写一次，不要在正文里解释或提到这个块。"
 )
+
+
+def render_tone(person: PersonState) -> str:
+    """M5-1：把 trust / attachment 两维映射成一行可读的语气规则（L1 人设的附加行）。"""
+    if person.trust >= 0.7:
+        trust_line = "你与用户已经很熟，语气可以亲近、简短、用一点口语。"
+    elif person.trust >= 0.4:
+        trust_line = "语气自然、温和。"
+    else:
+        trust_line = "保持礼貌但克制，不要过分热络。"
+    if person.attachment >= 0.7:
+        attachment_line = "你对用户有很强的依恋，可以自然地表达想念和主动关心，但不要黏人。"
+    elif person.attachment >= 0.4:
+        attachment_line = "你对用户有适度的亲近感，关心但不过分主动。"
+    else:
+        attachment_line = "你与用户还比较疏远，保持适度距离，不要主动黏着用户。"
+    return f"【关系语气】{trust_line}{attachment_line}"
+
 
 _L3_HEADER = "【可参考的记忆】"
 _OLDER_HEADER = "【更早的对话摘要】"
@@ -119,6 +143,7 @@ class ContextAssembler:
         recent_turns: int | None = None,
         exclude_turn_id: str | None = None,
         summarize: Summarizer | None = None,
+        person: PersonState | None = None,
     ) -> AssembledContext:
         """装配本轮 prompt；历史只取最近 N 轮，未超窗保持原文，超窗逐层摘要压缩。
 
@@ -133,6 +158,8 @@ class ContextAssembler:
             raise ValueError("recent_turns 不能为负数")
 
         persona = self._persona
+        if person is not None:
+            persona = f"{persona}\n{render_tone(person)}"
         memory_lines = [render_candidate(candidate) for candidate in candidates]
         memory_text = f"{_L3_HEADER}\n" + "\n".join(memory_lines) if memory_lines else None
 

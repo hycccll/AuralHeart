@@ -3,8 +3,8 @@
 
 只建 P0 实际用到的表与字段：``settings`` 供设置读写；``memories`` 存记忆原文 +
 最小元数据（sessionId/type/sourceTag/createdAt/importance）；``sessions`` /
-``messages`` 只存 L4 需要的会话 id、角色、原文与时间。P1 的 emotion/relationship/
-memory_meta/world 等表一律不提前建。
+``messages`` 只存 L4 需要的会话 id、角色、原文与时间。``person_state`` 只存
+M5-1 实际使用的 trust / attachment。P1 的 memory_meta/world 等表一律不提前建。
 
 数据文件位置（只落 I 盘工作区）：
 
@@ -73,6 +73,14 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TEXT NOT NULL,
     turn_id    TEXT,
     proactive  INTEGER NOT NULL DEFAULT 0
+);
+
+-- M5-1：最小 PersonModel（只落 trust / attachment 两维，M5-2 再做扩展）。
+CREATE TABLE IF NOT EXISTS person_state (
+    session_id TEXT PRIMARY KEY,
+    trust      REAL NOT NULL DEFAULT 0.3,
+    attachment REAL NOT NULL DEFAULT 0.3,
+    updated_at TEXT NOT NULL
 );
 """
 

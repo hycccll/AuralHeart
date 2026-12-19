@@ -140,11 +140,14 @@ export default function DebugView() {
   }
 
   return (
-    <main className="mx-auto h-full w-full max-w-4xl overflow-y-auto px-6 py-6">
-      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+    <main className="mx-auto w-full max-w-6xl px-6 py-7 lg:px-10 lg:py-9">
+      <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-light tracking-[0.16em] text-glow-300">调试</h1>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="text-[10px] tracking-[0.32em] text-glow-400/70">DEBUG</p>
+          <h1 className="mt-1 font-serif text-3xl font-light tracking-[0.18em] text-[#f2e5ce]">
+            调试
+          </h1>
+          <p className="mt-2 text-xs leading-relaxed text-slate-500">
             仅本机内存、最近 10 轮；只在「设置 →
             调试模式」开启时采集。含提示词与思考原文，请勿截图外传。
           </p>

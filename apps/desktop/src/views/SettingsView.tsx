@@ -19,10 +19,11 @@ export interface SettingsViewProps {
  */
 export default function SettingsView({ repository = settingsRepository }: SettingsViewProps) {
   return (
-    <main className="mx-auto h-full w-full max-w-2xl overflow-y-auto px-6 py-6">
-      <header className="mb-6 space-y-1">
-        <h1 className="text-2xl font-light tracking-[0.16em] text-glow-300">设置</h1>
-        <p className="text-xs text-slate-500">
+    <main className="mx-auto w-full max-w-6xl px-6 py-7 lg:px-10 lg:py-9">
+      <header className="mb-7 space-y-1">
+        <p className="text-[10px] tracking-[0.32em] text-glow-400/70">SETTINGS</p>
+        <h1 className="font-serif text-3xl font-light tracking-[0.18em] text-[#f2e5ce]">设置</h1>
+        <p className="max-w-2xl text-xs leading-relaxed text-slate-500">
           接入你自己的 OpenAI 兼容模型服务。配置保存在 core 的本地数据库（
           <code className="rounded bg-night-800 px-1">GET/PATCH /settings</code>
           ），密钥只写不读，界面不显示明文。

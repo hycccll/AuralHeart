@@ -147,24 +147,22 @@ export default function App() {
       </header>
 
       <div className="relative z-10 flex min-h-0 flex-1">
-        <CharacterStatusRail />
+        {view === "chat" ? <CharacterStatusRail /> : null}
         <div className="relative min-h-0 min-w-0 flex-1">
           {view === "chat" ? (
             <ChatView timeLabel={timeOfDay.label} weatherSummary={weatherSummary} />
           ) : (
-            <div className="flex h-full min-h-0 justify-center p-3 lg:p-4">
-              <div className="glass-panel flex h-full min-h-0 w-full max-w-6xl flex-col overflow-hidden">
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                  {view === "memories" ? (
-                    <MemoryView />
-                  ) : view === "settings" ? (
-                    <SettingsView />
-                  ) : view === "debug" ? (
-                    <DebugView />
-                  ) : (
-                    <HomeView />
-                  )}
-                </div>
+            <div className="h-full min-h-0 overflow-hidden border-t border-white/[0.06] bg-[#050b15]/[0.92] backdrop-blur-2xl">
+              <div className="no-scrollbar h-full overflow-y-auto">
+                {view === "memories" ? (
+                  <MemoryView />
+                ) : view === "settings" ? (
+                  <SettingsView />
+                ) : view === "debug" ? (
+                  <DebugView />
+                ) : (
+                  <HomeView />
+                )}
               </div>
             </div>
           )}

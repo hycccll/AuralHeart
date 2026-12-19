@@ -141,47 +141,53 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
   return (
     <>
       <form className="space-y-5" onSubmit={handleSubmit} noValidate>
-        <ModelSection
-          baseUrl={form.base_url}
-          model={form.model}
-          baseUrlError={baseUrlError}
-          modelError={modelError}
-          busy={busy}
-          onBaseUrlChange={(value) => update("base_url", value)}
-          onBaseUrlBlur={() => markTouched("base_url")}
-          onModelChange={(value) => update("model", value)}
-          onModelBlur={() => markTouched("model")}
-        />
+        <div className="grid items-start gap-5 lg:grid-cols-2">
+          <div className="space-y-5">
+            <ModelSection
+              baseUrl={form.base_url}
+              model={form.model}
+              baseUrlError={baseUrlError}
+              modelError={modelError}
+              busy={busy}
+              onBaseUrlChange={(value) => update("base_url", value)}
+              onBaseUrlBlur={() => markTouched("base_url")}
+              onModelChange={(value) => update("model", value)}
+              onModelBlur={() => markTouched("model")}
+            />
 
-        <ContextWindowSection
-          value={form.context_window_tokens}
-          error={errors.context_window_tokens}
-          recentTurns={form.recent_turns}
-          recentTurnsError={errors.recent_turns}
-          busy={busy}
-          onChange={(value) => update("context_window_tokens", value)}
-          onRecentTurnsChange={(value) => update("recent_turns", value)}
-        />
+            <ContextWindowSection
+              value={form.context_window_tokens}
+              error={errors.context_window_tokens}
+              recentTurns={form.recent_turns}
+              recentTurnsError={errors.recent_turns}
+              busy={busy}
+              onChange={(value) => update("context_window_tokens", value)}
+              onRecentTurnsChange={(value) => update("recent_turns", value)}
+            />
 
-        <CredentialsSection
-          apiKey={apiKeyInput}
-          apiKeyPlaceholder={apiKeyPlaceholder}
-          hasApiKey={hasApiKey}
-          toolsEnabled={form.tools_enabled}
-          busy={busy}
-          onApiKeyChange={setApiKeyInput}
-          onToolsEnabledChange={(checked) => update("tools_enabled", checked)}
-        />
+            <CredentialsSection
+              apiKey={apiKeyInput}
+              apiKeyPlaceholder={apiKeyPlaceholder}
+              hasApiKey={hasApiKey}
+              toolsEnabled={form.tools_enabled}
+              busy={busy}
+              onApiKeyChange={setApiKeyInput}
+              onToolsEnabledChange={(checked) => update("tools_enabled", checked)}
+            />
+          </div>
 
-        <ProactiveSection form={form} errors={errors} busy={busy} onChange={update} />
+          <div className="space-y-5">
+            <ProactiveSection form={form} errors={errors} busy={busy} onChange={update} />
 
-        <DebugSection
-          enabled={form.debug_enabled}
-          busy={busy}
-          onChange={(checked) => update("debug_enabled", checked)}
-        />
+            <DebugSection
+              enabled={form.debug_enabled}
+              busy={busy}
+              onChange={(checked) => update("debug_enabled", checked)}
+            />
 
-        <WindowSizeSection />
+            <WindowSizeSection />
+          </div>
+        </div>
 
         <div className="flex flex-wrap items-center gap-3">
           <button

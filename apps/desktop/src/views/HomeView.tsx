@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 
 import { checkHealth, coreBaseUrl } from "../api/client";
 import { getSidecarStatus, waitForCoreReady, type SidecarStatus } from "../api/sidecar";
-import { MOOD_LABELS, useAppStore } from "../store/appStore";
+import { useTimeOfDay } from "../app/timeOfDay";
 import { staticAvatarRenderer } from "../avatar/avatarRenderer";
 import { StatusBadge, type BadgeTone } from "../components/StatusBadge";
-import { NIGHT_ROOM } from "../scene/sceneLayout";
+import { MOOD_LABELS, useAppStore } from "../store/appStore";
+import { useWeatherStore } from "../store/weatherStore";
 
 const CONNECTION_TEXT = {
   unknown: "未探测",
@@ -31,8 +32,14 @@ export default function HomeView() {
   const setConnection = useAppStore((state) => state.setConnection);
   const [checkNote, setCheckNote] = useState<string | null>(null);
   const [sidecarInfo, setSidecarInfo] = useState<SidecarStatus | null>(null);
+  const timeOfDay = useTimeOfDay();
+  const weather = useWeatherStore((state) => state.weather);
 
   const avatar = staticAvatarRenderer.render(mood);
+  const temperature =
+    weather !== null && weather.temperatureC !== null
+      ? `${Math.round(weather.temperatureC)}°C`
+      : null;
 
   // T0-4：窗口打开后等待 Rust 侧拉起 sidecar 并通过 /healthz，再标记后端可用。
   useEffect(() => {
@@ -86,52 +93,73 @@ export default function HomeView() {
   }
 
   return (
-    <main className="mx-auto flex min-h-screen w-full max-w-3xl flex-col justify-center gap-8 px-8 py-14">
-      <header className="space-y-3 text-center">
-        <p className="text-xs uppercase tracking-[0.5em] text-glow-400/70">auralheart · p0</p>
-        <h1 className="text-6xl font-light tracking-[0.25em] text-glow-300 drop-shadow-[0_0_28px_rgba(142,168,255,0.35)]">
-          {characterName}
-        </h1>
-        <p className="text-sm text-slate-400">{tagline}</p>
+    <main className="mx-auto w-full max-w-6xl px-6 py-7 lg:px-10 lg:py-9">
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-[10px] tracking-[0.32em] text-glow-400/70">STATUS</p>
+          <h1 className="mt-1 font-serif text-3xl font-light tracking-[0.18em] text-[#f2e5ce]">
+            运行状态
+          </h1>
+          <p className="mt-2 text-xs text-slate-500">澄音、连接与环境 · 本机实时状态</p>
+        </div>
+        <span className="rounded-full border border-white/10 bg-white/[0.035] px-3 py-1.5 text-[11px] text-slate-400">
+          AURALHEART · LOCAL
+        </span>
       </header>
 
-      <section className="rounded-3xl border border-night-700 bg-night-900/70 p-8 shadow-soft backdrop-blur">
-        <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-5">
-            <div
-              className="flex h-20 w-20 items-center justify-center rounded-full border border-glow-400/40 bg-night-800 text-2xl text-glow-300"
-              role="img"
-              aria-label={avatar.alt}
+      <div className="grid gap-4 lg:grid-cols-12">
+        <section className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-gradient-to-br from-glow-400/[0.10] via-white/[0.025] to-transparent p-6 lg:col-span-7">
+          <div className="flex flex-wrap items-center justify-between gap-5">
+            <div className="flex items-center gap-5">
+              <div
+                className="flex h-20 w-20 items-center justify-center rounded-full border border-glow-400/40 bg-night-800 text-2xl text-glow-300"
+                role="img"
+                aria-label={avatar.alt}
+              >
+                {avatar.glyph}
+              </div>
+              <div className="space-y-1">
+                <p className="text-[10px] tracking-[0.28em] text-slate-500">AURALHEART</p>
+                <h2 className="font-serif text-3xl tracking-[0.16em] text-[#f4ead8]">
+                  {characterName}
+                </h2>
+                <p className="text-xs text-slate-400">{tagline}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={greet}
+              className="rounded-full bg-glow-400/15 px-6 py-2.5 text-sm text-glow-300 ring-1 ring-inset ring-glow-400/40 transition hover:bg-glow-400/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glow-300"
             >
-              {avatar.glyph}
-            </div>
-            <div className="space-y-1">
-              <p className="text-sm text-slate-300">
-                当前情绪：<span className="text-glow-300">{MOOD_LABELS[mood]}</span>
-              </p>
-              <p className="text-xs text-slate-500">表情帧：{avatar.expression}</p>
-              <p className="text-xs text-slate-500">
-                已打招呼 <span className="text-slate-300">{turns}</span> 次
-              </p>
-            </div>
+              打个招呼
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={greet}
-            className="rounded-full bg-glow-400/15 px-6 py-2.5 text-sm text-glow-300 ring-1 ring-inset ring-glow-400/40 transition hover:bg-glow-400/25 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-glow-300"
-          >
-            打个招呼
-          </button>
-        </div>
+          <div className="mt-6 grid grid-cols-3 gap-3">
+            <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-3 py-3">
+              <p className="text-[10px] text-slate-500">当前情绪</p>
+              <p className="mt-1 text-lg text-glow-300">{MOOD_LABELS[mood]}</p>
+            </div>
+            <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-3 py-3">
+              <p className="text-[10px] text-slate-500">表情帧</p>
+              <p className="mt-1 text-lg text-slate-200">{avatar.expression}</p>
+            </div>
+            <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-3 py-3">
+              <p className="text-[10px] text-slate-500">已打招呼</p>
+              <p className="mt-1 text-lg text-slate-200">{turns} 次</p>
+            </div>
+          </div>
+        </section>
 
-        <div className="mt-8 space-y-3 border-t border-night-700 pt-6">
-          <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-            <span>core 服务：</span>
+        <section className="rounded-3xl border border-white/[0.08] bg-white/[0.035] p-6 lg:col-span-5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-xs tracking-[0.2em] text-slate-400">CORE 连接</h2>
             <StatusBadge tone={CONNECTION_TONE[connection]}>
               {CONNECTION_TEXT[connection]}
             </StatusBadge>
-            <code className="rounded bg-night-800 px-2 py-0.5 text-[11px] text-slate-400">
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+            <code className="rounded-lg bg-black/25 px-2 py-1 text-[11px] text-slate-400">
               {coreBaseUrl()}
             </code>
             <button
@@ -139,39 +167,60 @@ export default function HomeView() {
               onClick={() => {
                 void probeCore();
               }}
-              className="rounded border border-night-700 px-2 py-0.5 text-[11px] text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+              className="rounded-full border border-white/10 px-2.5 py-0.5 text-[11px] text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
             >
               探测 /healthz
             </button>
           </div>
           {checkNote ? (
-            <p className="whitespace-pre-line text-[11px] text-slate-500">探测结果：{checkNote}</p>
+            <p className="mt-3 whitespace-pre-line text-[11px] text-slate-500">
+              探测结果：{checkNote}
+            </p>
           ) : null}
           {sidecarInfo?.message ? (
-            <p className="whitespace-pre-line text-[11px] text-slate-500">
+            <p className="mt-2 whitespace-pre-line text-[11px] text-slate-500">
               sidecar（{sidecarInfo.phase}）：{sidecarInfo.message}
             </p>
           ) : null}
           {sidecarInfo?.logPath ? (
-            <p className="break-all text-[11px] text-slate-600">
+            <p className="mt-2 break-all text-[11px] text-slate-600">
               日志：<code>{sidecarInfo.logPath}</code>
             </p>
           ) : null}
-        </div>
-      </section>
+        </section>
 
-      <footer className="space-y-2 text-center">
-        <p className="text-[11px] text-slate-600">
-          场景占位：{NIGHT_ROOM.name} ·{" "}
-          {NIGHT_ROOM.anchors.map((anchor) => anchor.label).join(" / ")}
-        </p>
-        <p className="text-[11px] text-slate-600">
-          脚手架自检：React 18 + TypeScript + Vite + Tailwind + zustand（store 驱动渲染）
-        </p>
-        <p className="text-[11px] text-slate-600">
-          T0-4：Rust 侧拉起 Python sidecar，/healthz 通过后才标记可用；关窗会终止整棵进程树
-        </p>
-      </footer>
+        <section className="rounded-3xl border border-white/[0.08] bg-white/[0.035] p-6 lg:col-span-7">
+          <h2 className="text-xs tracking-[0.2em] text-slate-400">环境</h2>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-3">
+              <p className="text-[10px] text-slate-500">书房时段</p>
+              <p className="mt-1 text-lg text-[#f4ead8]">{timeOfDay.label}</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                {timeOfDay.preview ? "调试预览中" : "跟随本机现实时间"}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-white/[0.06] bg-black/20 px-4 py-3">
+              <p className="text-[10px] text-slate-500">当前天气</p>
+              <p className="mt-1 text-lg text-[#f4ead8]">
+                {weather ? `${weather.label} ${temperature ?? "—"}` : "尚未同步"}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                {weather ? `${weather.city} · Open-Meteo` : "可在设置里选城市或自动定位"}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section className="rounded-3xl border border-white/[0.08] bg-white/[0.035] p-6 lg:col-span-5">
+          <h2 className="text-xs tracking-[0.2em] text-slate-400">技术栈</h2>
+          <ul className="mt-4 space-y-2 text-xs text-slate-400">
+            <li>React 18 · TypeScript · Vite · Tailwind · zustand</li>
+            <li>Tauri 2 壳 · Python FastAPI sidecar</li>
+            <li>PersonModel 六维 · 记忆两层 · 工具循环</li>
+          </ul>
+          <p className="mt-4 text-[10px] tracking-[0.22em] text-slate-600">AURALHEART · STATUS</p>
+        </section>
+      </div>
     </main>
   );
 }

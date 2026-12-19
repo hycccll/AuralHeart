@@ -147,12 +147,18 @@ export default function MemoryView() {
   }
 
   return (
-    <main className="mx-auto h-full w-full max-w-3xl overflow-y-auto px-6 py-6">
-      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+    <main className="mx-auto w-full max-w-6xl px-6 py-7 lg:px-10 lg:py-9">
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-light tracking-[0.16em] text-glow-300">记忆</h1>
-          <p className="mt-1 text-xs text-slate-500">
-            她记住的事。原文只追加；删除需要你确认，导出为 JSON 文件。
+          <p className="text-[10px] tracking-[0.32em] text-glow-400/70">MEMORY</p>
+          <h1 className="mt-1 font-serif text-3xl font-light tracking-[0.18em] text-[#f2e5ce]">
+            记忆
+          </h1>
+          <p className="mt-2 text-xs leading-relaxed text-slate-500">
+            她记住的事 · 共 {memories.length} 条 · 当前显示 {visible.length} 条
+            <span className="mt-1 block text-slate-600">
+              原文只追加；删除需要你确认，导出为 JSON 文件。
+            </span>
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -173,17 +179,17 @@ export default function MemoryView() {
         </div>
       </header>
 
-      <div className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-5 flex flex-wrap gap-2">
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="搜索记忆内容…"
-          className="min-w-[12rem] flex-1 rounded-lg border border-night-700 bg-night-950/80 px-3 py-1.5 text-sm text-slate-100 placeholder:text-slate-600 focus:border-glow-400/70 focus:outline-none"
+          className="min-w-[14rem] flex-1 rounded-xl border border-white/10 bg-black/25 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-glow-400/60 focus:outline-none"
         />
         <select
           value={tag}
           onChange={(event) => setTag(event.target.value)}
-          className="rounded-lg border border-night-700 bg-night-950/80 px-3 py-1.5 text-sm text-slate-200"
+          className="rounded-xl border border-white/10 bg-black/25 px-3.5 py-2 text-sm text-slate-200 focus:border-glow-400/60 focus:outline-none"
         >
           <option value="all">全部来源</option>
           <option value="remembered_fact">记得</option>
@@ -218,13 +224,13 @@ export default function MemoryView() {
         <p className="text-sm text-slate-500">没有符合筛选条件的记忆。</p>
       ) : null}
 
-      <ul className="space-y-3">
+      <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {visible.map((memory) => (
           <li
             key={memory.id}
-            className="rounded-xl border border-night-700 bg-night-900/60 p-4 text-sm"
+            className="flex flex-col rounded-2xl border border-white/[0.08] bg-white/[0.035] p-4 text-sm transition hover:border-glow-400/20"
           >
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]">
               <span className={`rounded border px-1.5 py-0.5 ${sourceClass(memory.sourceTag)}`}>
                 {SOURCE_LABEL[memory.sourceTag] ?? memory.sourceTag}
               </span>
@@ -243,7 +249,9 @@ export default function MemoryView() {
                 {busy === memory.id ? "删除中…" : "删除"}
               </button>
             </div>
-            <p className="mt-2 whitespace-pre-wrap break-words text-slate-200">{memory.content}</p>
+            <p className="mt-3 whitespace-pre-wrap break-words leading-relaxed text-slate-100">
+              {memory.content}
+            </p>
           </li>
         ))}
       </ul>

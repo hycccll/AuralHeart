@@ -81,8 +81,9 @@ PROACTIVE_IDLE_NUDGE = (
 #: 仅 PersonStore 启用时追加在本轮末尾：长对话里历史缺少 feeling 块会削弱格式遵循。
 FEELING_FORMAT_REMINDER = (
     "格式要求：这条回复的最后必须附上一个隐藏自评块，格式严格为 "
-    '<!--feeling {"emotion":"简短情绪词","trust":0.0,"attachment":0.0,'
+    '<!--feeling {"emotion":"一句此刻真实的感受","trust":0.0,"attachment":0.0,'
     '"security":0.0,"connection":0.0}--> '
+    "emotion 写一句此刻的感受，不是标签、不是套话；"
     "四个数在 0–1 之间，表示本轮你对用户的信任、依恋、安全感、连接感；只写这一个块，不要省略。"
 )
 

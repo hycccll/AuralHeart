@@ -116,7 +116,9 @@ function handleToolStatus(event: WsToolStatusEvent): void {
 function moodFromEmotion(emotion: string): Mood {
   const label = emotion.toLowerCase();
   if (
-    /(joy|happy|warm|love|grateful|thank|trust|开心|高兴|温暖|感谢|喜欢|幸福|满足|亲近)/.test(label)
+    /(joy|happy|warm|love|grateful|thank|trust|开心|高兴|温暖|感谢|喜欢|幸福|满足|亲近|欣慰|安心|踏实|暖|感动|释然|轻松|被理解|被接住|期待)/.test(
+      label,
+    )
   ) {
     return "warm";
   }

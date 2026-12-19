@@ -14,6 +14,7 @@ from context.assembler import (
 from emotion.person import PersonState
 from memory.db import Database
 from memory.sessions import ConversationStore
+from session.chat import FEELING_FORMAT_REMINDER
 
 
 def test_render_tone_has_three_trust_and_attachment_bands() -> None:
@@ -85,3 +86,11 @@ def test_assembler_adds_l2_snapshot_only_when_person_given(tmp_path: Path) -> No
     for label in ("信任 0.80", "依恋 0.80", "熟悉 0.60", "失落 0.10", "重视 0.70", "边界舒适 0.90"):
         assert label in snapshot
     assert with_person.observation["layers"]["person"] > 0
+
+
+def test_feeling_prompts_ask_for_real_feeling_phrases() -> None:
+    assert "简短情绪词" not in DEFAULT_PERSONA
+    assert "简短情绪词" not in FEELING_FORMAT_REMINDER
+    assert "一句此刻真实的感受" in DEFAULT_PERSONA
+    assert "不是标签" in DEFAULT_PERSONA
+    assert "emotion 写一句此刻的感受，不是标签、不是套话" in FEELING_FORMAT_REMINDER

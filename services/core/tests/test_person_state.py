@@ -48,6 +48,8 @@ def test_emotion_family_accepts_english_and_chinese() -> None:
     assert emotion_family("特别开心") == "positive"
     assert emotion_family("有点难过") == "sad"
     assert emotion_family("焦虑") == "fear"
+    assert emotion_family("心里有点紧张，但也很安心") == "positive"
+    assert emotion_family("听到这句话，心里暖暖的也很踏实") == "positive"
     assert emotion_family("???") == "neutral"
 
 

@@ -112,6 +112,23 @@ class ConversationStore:
             connection.close()
         return [_row_to_message(row) for row in reversed(rows)]
 
+    def all_messages(
+        self, session_id: str, *, exclude_turn_id: str | None = None
+    ) -> list[MessageRow]:
+        """该 session 的全部原文消息（旧→新）；供原文检索 / 后续历史分页。"""
+        query = "SELECT * FROM messages WHERE session_id = ?"
+        params: list[object] = [session_id]
+        if exclude_turn_id is not None:
+            query += " AND (turn_id IS NULL OR turn_id != ?)"
+            params.append(exclude_turn_id)
+        query += " ORDER BY created_at ASC, rowid ASC"
+        connection = self._database.connect()
+        try:
+            rows = connection.execute(query, params).fetchall()
+        finally:
+            connection.close()
+        return [_row_to_message(row) for row in rows]
+
     def latest_message(self, session_id: str) -> MessageRow | None:
         """最近一条消息（不分角色）；没有则 None。"""
         connection = self._database.connect()

@@ -112,7 +112,12 @@ def test_tool_loop_roundtrip_through_chat_ws(tmp_path: Path) -> None:
 
     assert len(provider.calls) == 2
     names = [tool["function"]["name"] for tool in provider.tools_seen[0] or []]
-    assert names == ["memory_search", "memory_write", "memory_reconstruct"]
+    assert names == [
+        "memory_search",
+        "memory_search_transcript",
+        "memory_write",
+        "memory_reconstruct",
+    ]
     tool_messages = [m for m in provider.calls[1] if m.get("role") == "tool"]
     assert len(tool_messages) == 1
     assert tool_messages[0]["tool_call_id"] == "call-1"

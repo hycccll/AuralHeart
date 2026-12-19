@@ -71,7 +71,12 @@ def _args(**values: Any) -> str:
 
 def test_tool_definitions_use_wire_names_and_canonical_display() -> None:
     names = [tool["function"]["name"] for tool in tool_definitions()]
-    assert set(names) == {"memory_search", "memory_write", "memory_reconstruct"}
+    assert set(names) == {
+        "memory_search",
+        "memory_search_transcript",
+        "memory_write",
+        "memory_reconstruct",
+    }
     assert all("." not in name for name in names)
     assert display_tool_name("memory_search") == "memory.search"
     assert display_tool_name("unknown_tool") == "unknown_tool"

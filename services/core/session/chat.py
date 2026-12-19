@@ -292,6 +292,7 @@ async def stream_turn(
                             provider=provider,
                             session_id=session.character_id or "",
                             context_text="\n".join(user_texts),
+                            exclude_turn_id=turn.turn_id,
                         ),
                         timeout=10.0,
                     )

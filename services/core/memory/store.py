@@ -175,6 +175,19 @@ class MemoryStore:
             connection.close()
         return [_row_to_record(row) for row in rows]
 
+    def all(self, session_id: str, limit: int = 2000) -> list[MemoryRecord]:
+        """同一 session 的记忆（供语义索引同步 / 调试）；按新到旧。"""
+        connection = self._database.connect()
+        try:
+            rows = connection.execute(
+                "SELECT * FROM memories WHERE session_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (session_id, max(0, limit)),
+            ).fetchall()
+        finally:
+            connection.close()
+        return [_row_to_record(row) for row in rows]
+
     def delete(self, memory_id: str) -> bool:
         """用户主动删除（管理页/API 二次确认后调用）；不是内容更新，不提供批量/自动删。"""
         connection = self._database.connect()

@@ -32,6 +32,7 @@ from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler
 from memory.db import Database, default_db_path
 from memory.retrieval import MemoryRetriever
+from memory.semantic import ChromaSemanticIndex
 from memory.sessions import ConversationStore
 from memory.store import MemoryStore
 from memory.writeback import MemoryWriteback
@@ -117,7 +118,9 @@ def create_app(
         runtime = ChatRuntime(
             settings,
             writeback=MemoryWriteback(store),
-            retriever=MemoryRetriever(store),
+            retriever=MemoryRetriever(
+                store, semantic=ChromaSemanticIndex(default_db_path().parent / "chroma")
+            ),
             conversations=conversations,
             assembler=ContextAssembler(conversations),
         )

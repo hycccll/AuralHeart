@@ -7,13 +7,17 @@ R = σ(w1·S + w2·E + w3·Cue + w4·Recency + w5·Recall − w6·I + bias)
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from memory.decay import age_days, derive_state
 from memory.injection import is_suppressed, suppression_multiplier
+from memory.semantic import SemanticIndexLike
 from memory.store import MemoryRecord, MemoryStore
+
+logger = logging.getLogger(__name__)
 
 #: 意图分类（T3-1）落地前用的默认值；不加分类器、不猜意图。
 DEFAULT_INTENT = "其他"
@@ -32,6 +36,8 @@ class RetrievalWeights:
     w6: float = 0.15  # I
     bias: float = -0.25
     threshold: float = 0.45
+    #: 语义相似度低于此值不贡献 Cue（本地 MiniLM 中文区分度弱，先保守）
+    semantic_floor: float = 0.62
 
 
 DEFAULT_WEIGHTS = RetrievalWeights()
@@ -81,9 +87,16 @@ def r_score(
 class MemoryRetriever:
     """检索适配器：先按 Cue 粗召回同 session 记忆，再按 R/压制/来源重排。"""
 
-    def __init__(self, store: MemoryStore, *, weights: RetrievalWeights = DEFAULT_WEIGHTS) -> None:
+    def __init__(
+        self,
+        store: MemoryStore,
+        *,
+        weights: RetrievalWeights = DEFAULT_WEIGHTS,
+        semantic: SemanticIndexLike | None = None,
+    ) -> None:
         self._store = store
         self.weights = weights
+        self.semantic = semantic
 
     def retrieve(
         self,
@@ -99,8 +112,28 @@ class MemoryRetriever:
             return []
         current = now or datetime.now(UTC)
         scored = self._store.search_scored(query, session_id, k=None)
+        records: dict[str, MemoryRecord] = {record.id: record for record, _cue in scored}
+        keyword_scores = {record.id: cue for record, cue in scored}
+        semantic_scores: dict[str, float] = {}
+        if self.semantic is not None:
+            try:
+                all_records = self._store.all(session_id)
+                self.semantic.sync(all_records)
+                semantic_scores = self.semantic.query(query, session_id, n_results=max(20, k * 4))
+                for record in all_records:
+                    records.setdefault(record.id, record)
+            except Exception:
+                logger.warning("语义检索失败，本轮退回关键词 Cue", exc_info=True)
         results: list[Candidate] = []
-        for record, cue in scored:
+        for record in records.values():
+            raw_semantic = semantic_scores.get(record.id, 0.0)
+            semantic_cue = max(
+                0.0,
+                (raw_semantic - self.weights.semantic_floor) / (1.0 - self.weights.semantic_floor),
+            )
+            cue = max(keyword_scores.get(record.id, 0.0), semantic_cue)
+            if cue <= 0:
+                continue
             if is_suppressed(record, current):
                 continue
             score = (

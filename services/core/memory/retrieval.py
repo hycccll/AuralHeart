@@ -1,21 +1,45 @@
-"""T4-4 检索桩：固定接口 ``retrieve(query, session_id, intent, k) -> list[Candidate]``。
+"""记忆检索：类型化衰减 + R 打分 + 压制 + 阈值/条数上限。
 
-实现复用 :class:`memory.store.MemoryStore` 的 SQLite + 字符重叠打分，够 Demo-1
-「同一个 session 能召回刚写入的记忆、不同 session 不召回」。``intent`` 预留给
-T3-2 的配额权重与 T3-1 意图分类，P0 不参与打分。
-
-后续接 Chroma / owner rerank 时只替换 :class:`MemoryRetriever` 实现，调用方
-（``session.chat``）不动。
+R = σ(w1·S + w2·E + w3·Cue + w4·Recency + w5·Recall − w6·I + bias)
+有效分 = R × (1−s) × 来源权重；s>0.6 的刚回忆记忆直接不返回。
+原始 query 匹配仍是本地字符重叠（Cue），语义向量检索待接 Chroma（阶段 1 后续）。
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
-from memory.store import MemoryStore
+from memory.decay import age_days, derive_state
+from memory.injection import is_suppressed, suppression_multiplier
+from memory.store import MemoryRecord, MemoryStore
 
 #: 意图分类（T3-1）落地前用的默认值；不加分类器、不猜意图。
 DEFAULT_INTENT = "其他"
+DEFAULT_TOP_K = 5
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievalWeights:
+    """设计 §6.3 的可替换权重；先给一组保守默认值（后续可配）。"""
+
+    w1: float = 0.25  # S
+    w2: float = 0.20  # E
+    w3: float = 0.35  # Cue（当前 query 相似度）
+    w4: float = 0.10  # Recency
+    w5: float = 0.10  # Recall（累计召回）
+    w6: float = 0.15  # I
+    bias: float = -0.25
+    threshold: float = 0.45
+
+
+DEFAULT_WEIGHTS = RetrievalWeights()
+SOURCE_WEIGHTS: dict[str, float] = {
+    "remembered_fact": 1.0,
+    "reconstructed_detail": 0.8,
+    "inferred_detail": 0.65,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,29 +55,77 @@ class Candidate:
     score: float
 
 
-class MemoryRetriever:
-    """检索适配器（当前为本地兜底实现）。"""
+def r_score(
+    record: MemoryRecord,
+    cue: float,
+    now: datetime,
+    *,
+    weights: RetrievalWeights = DEFAULT_WEIGHTS,
+) -> float:
+    """设计 §6.3 的 R 打分（独立成函数便于单测）。"""
+    state = derive_state(record, now)
+    recency = math.exp(-age_days(record.created_at, now) / 30.0)
+    recall = min(1.0, record.recall_count / 5.0)
+    z = (
+        weights.w1 * state.s
+        + weights.w2 * state.e
+        + weights.w3 * cue
+        + weights.w4 * recency
+        + weights.w5 * recall
+        - weights.w6 * record.i
+        + weights.bias
+    )
+    return 1.0 / (1.0 + math.exp(-z))
 
-    def __init__(self, store: MemoryStore) -> None:
+
+class MemoryRetriever:
+    """检索适配器：先按 Cue 粗召回同 session 记忆，再按 R/压制/来源重排。"""
+
+    def __init__(self, store: MemoryStore, *, weights: RetrievalWeights = DEFAULT_WEIGHTS) -> None:
         self._store = store
+        self.weights = weights
 
     def retrieve(
         self,
         query: str,
         session_id: str,
         intent: str | None = None,
-        k: int = 5,
+        k: int = DEFAULT_TOP_K,
+        *,
+        now: datetime | None = None,
     ) -> list[Candidate]:
-        """同一 ``session_id`` 内按相似度降序召回最多 ``k`` 条。"""
-        return [
-            Candidate(
-                id=record.id,
-                content=record.content,
-                type=record.type,
-                source_tag=record.source_tag,
-                created_at=record.created_at,
-                importance=record.importance,
-                score=score,
+        """同一 ``session_id`` 内打分、过滤（压制/阈值）并取前 ``k`` 条。"""
+        if not query.strip() or k <= 0:
+            return []
+        current = now or datetime.now(UTC)
+        scored = self._store.search_scored(query, session_id, k=None)
+        results: list[Candidate] = []
+        for record, cue in scored:
+            if is_suppressed(record, current):
+                continue
+            score = (
+                r_score(record, cue, current, weights=self.weights)
+                * suppression_multiplier(record, current)
+                * SOURCE_WEIGHTS.get(record.source_tag, 0.5)
             )
-            for record, score in self._store.search_scored(query, session_id, k)
-        ]
+            if score < self.weights.threshold:
+                continue
+            results.append(
+                Candidate(
+                    id=record.id,
+                    content=record.content,
+                    type=record.type,
+                    source_tag=record.source_tag,
+                    created_at=record.created_at,
+                    importance=record.importance,
+                    score=score,
+                )
+            )
+        results.sort(key=lambda candidate: (candidate.score, candidate.created_at), reverse=True)
+        return results[:k]
+
+    def mark_injected(self, memory_ids: list[str], now: datetime | None = None) -> None:
+        """这些候选真的进了上下文：记一次召回（触发压制、Recall 项上升）。"""
+        stamp = (now or datetime.now(UTC)).isoformat(timespec="seconds")
+        for memory_id in memory_ids:
+            self._store.touch_recall(memory_id, stamp)

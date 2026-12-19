@@ -45,7 +45,17 @@ CREATE TABLE IF NOT EXISTS memories (
     type       TEXT NOT NULL,
     source_tag TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    importance REAL NOT NULL
+    importance REAL NOT NULL,
+    reasoning  TEXT,
+    feeling_json TEXT,
+    s          REAL NOT NULL DEFAULT 0.7,
+    d0         REAL NOT NULL DEFAULT 0.8,
+    e0         REAL NOT NULL DEFAULT 0.6,
+    c          REAL NOT NULL DEFAULT 0.2,
+    i          REAL NOT NULL DEFAULT 0.1,
+    f0         INTEGER NOT NULL DEFAULT 1,
+    last_recalled_at TEXT,
+    recall_count INTEGER NOT NULL DEFAULT 0
 );
 
 -- T3-3：最少会话/消息表，只服务 L4「最近 N 轮对话」，不建 P1 字段。
@@ -84,6 +94,20 @@ def utc_now_iso() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+_MEMORY_COLUMN_MIGRATIONS: dict[str, str] = {
+    "reasoning": "TEXT",
+    "feeling_json": "TEXT",
+    "s": "REAL NOT NULL DEFAULT 0.7",
+    "d0": "REAL NOT NULL DEFAULT 0.8",
+    "e0": "REAL NOT NULL DEFAULT 0.6",
+    "c": "REAL NOT NULL DEFAULT 0.2",
+    "i": "REAL NOT NULL DEFAULT 0.1",
+    "f0": "INTEGER NOT NULL DEFAULT 1",
+    "last_recalled_at": "TEXT",
+    "recall_count": "INTEGER NOT NULL DEFAULT 0",
+}
+
+
 class Database:
     """最小 SQLite 封装：每次操作新建连接（线程池里调用也安全）。
 
@@ -110,6 +134,11 @@ class Database:
                 "ALTER TABLE messages ADD COLUMN proactive INTEGER NOT NULL DEFAULT 0"
             )
             connection.commit()
+        memory_columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(memories)")}
+        for name, ddl in _MEMORY_COLUMN_MIGRATIONS.items():
+            if name not in memory_columns:
+                connection.execute(f"ALTER TABLE memories ADD COLUMN {name} {ddl}")
+        connection.commit()
         return connection
 
     def get_settings(self) -> dict[str, str]:

@@ -33,7 +33,7 @@ from context.assembler import ContextAssembler, ContextOverflowError
 from context.compression import make_model_summarizer
 from emotion.feeling import FeelingsParser
 from memory.db import utc_now_iso
-from memory.retrieval import DEFAULT_INTENT, Candidate, MemoryRetriever
+from memory.retrieval import DEFAULT_INTENT, DEFAULT_TOP_K, Candidate, MemoryRetriever
 from memory.sessions import ConversationStore
 from memory.store import MemoryRecord, new_memory_id
 from memory.writeback import MemoryWriteback
@@ -283,7 +283,10 @@ def _retrieve_candidates(
     if retriever is None or not session_id:
         return []
     try:
-        return retriever.retrieve(user_text, session_id, intent=DEFAULT_INTENT, k=1)
+        hits = retriever.retrieve(user_text, session_id, intent=DEFAULT_INTENT, k=DEFAULT_TOP_K)
+        if hits and hasattr(retriever, "mark_injected"):
+            retriever.mark_injected([candidate.id for candidate in hits])
+        return hits
     except Exception:
         logger.exception("记忆检索失败，跳过 L3 注入（不影响回复）")
         return []

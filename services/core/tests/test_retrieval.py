@@ -163,6 +163,32 @@ def test_chat_injects_retrieved_memory_into_prompt(tmp_path: Path) -> None:
     assert sent[-1] == {"role": "user", "content": "面试"}
 
 
+def test_chat_marks_memory_recalled_and_does_not_repeat_it_next_turn(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.add(_record("mem-1", "她说下周三要去面试"))
+    provider = _CapturingProvider()
+    runtime = _chat_runtime(tmp_path, provider=provider, retriever=MemoryRetriever(store))
+
+    with (
+        support_chat.app_for(runtime) as client,
+        client.websocket_connect("/ws") as ws,
+    ):
+        support_chat.open_session(ws)
+        support_chat.send_chat(ws, "面试")
+        support_chat.drain_chat(ws)
+        assert "她说下周三要去面试" in str(provider.messages)
+
+        support_chat.send_chat(ws, "面试")
+        support_chat.drain_chat(ws)
+
+    recalled = store.get("mem-1")
+    assert recalled is not None
+    assert recalled.recall_count == 1
+    assert recalled.content == "她说下周三要去面试"
+    # 刚回忆过 → 下一轮被压制，不再重复注入。
+    assert provider.messages == [{"role": "user", "content": "面试"}]
+
+
 def test_chat_does_not_inject_other_session_memory(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.add(_record("mem-other", "她说下周三要去面试", session_id="char-002"))

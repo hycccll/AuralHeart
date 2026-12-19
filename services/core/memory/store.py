@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import uuid
@@ -51,6 +52,18 @@ class MemoryRecord:
     source_tag: str
     created_at: str
     importance: float = 0.5
+    reasoning: str | None = None
+    feeling: dict[str, float | str] | None = None
+    #: 六变量初始值（读取时派生；不回写原文）
+    s: float = 0.7
+    d0: float = 0.8
+    e0: float = 0.6
+    c: float = 0.2
+    i: float = 0.1
+    f0: int = 1
+    #: 召回元数据：最近一次被注入上下文的时间、累计注入次数
+    last_recalled_at: str | None = None
+    recall_count: int = 0
 
     def __post_init__(self) -> None:
         if not self.id.strip():
@@ -65,6 +78,13 @@ class MemoryRecord:
             raise ValueError(f"记忆 source_tag 必须是 {SOURCE_TAGS} 之一")
         if not 0.0 <= self.importance <= 1.0:
             raise ValueError("importance 必须在 0–1 之间")
+        for name in ("s", "d0", "e0", "c", "i"):
+            if not 0.0 <= getattr(self, name) <= 1.0:
+                raise ValueError(f"{name} 必须在 0–1 之间")
+        if self.f0 < 1:
+            raise ValueError("f0 必须 ≥ 1")
+        if self.recall_count < 0:
+            raise ValueError("recall_count 不能为负数")
 
 
 def new_memory_id() -> str:
@@ -89,8 +109,9 @@ class MemoryStore:
             with connection:
                 connection.execute(
                     "INSERT INTO memories"
-                    "(id, session_id, content, type, source_tag, created_at, importance) "
-                    "VALUES(?, ?, ?, ?, ?, ?, ?)",
+                    "(id, session_id, content, type, source_tag, created_at, importance, "
+                    "reasoning, feeling_json, s, d0, e0, c, i, f0, last_recalled_at, recall_count) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         record.id,
                         record.session_id,
@@ -99,6 +120,18 @@ class MemoryStore:
                         record.source_tag,
                         record.created_at,
                         record.importance,
+                        record.reasoning,
+                        json.dumps(record.feeling, ensure_ascii=False)
+                        if record.feeling is not None
+                        else None,
+                        record.s,
+                        record.d0,
+                        record.e0,
+                        record.c,
+                        record.i,
+                        record.f0,
+                        record.last_recalled_at,
+                        record.recall_count,
                     ),
                 )
         except sqlite3.IntegrityError as exc:
@@ -147,11 +180,11 @@ class MemoryStore:
         return [record for record, _score_value in self.search_scored(query, session_id, k)]
 
     def search_scored(
-        self, query: str, session_id: str, k: int = 5
+        self, query: str, session_id: str, k: int | None = 5
     ) -> list[tuple[MemoryRecord, float]]:
         """同 :meth:`search`，但把相似度分数一并返回（T4-4 的 Candidate 需要）。"""
         normalized = query.strip().lower()
-        if not normalized or k <= 0:
+        if not normalized or (k is not None and k <= 0):
             return []
         connection = self._database.connect()
         try:
@@ -168,7 +201,21 @@ class MemoryStore:
             if score > 0:
                 scored.append((record, score))
         scored.sort(key=lambda item: (item[1], item[0].created_at), reverse=True)
-        return scored[:k]
+        return scored if k is None else scored[:k]
+
+    def touch_recall(self, memory_id: str, at_iso: str) -> bool:
+        """记一次“被注入上下文”：只动召回元数据，永不改原文/内容。"""
+        connection = self._database.connect()
+        try:
+            with connection:
+                cursor = connection.execute(
+                    "UPDATE memories SET recall_count = recall_count + 1, last_recalled_at = ? "
+                    "WHERE id = ?",
+                    (at_iso, memory_id),
+                )
+                return cursor.rowcount > 0
+        finally:
+            connection.close()
 
 
 def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
@@ -180,6 +227,16 @@ def _row_to_record(row: sqlite3.Row) -> MemoryRecord:
         source_tag=str(row["source_tag"]),
         created_at=str(row["created_at"]),
         importance=float(row["importance"]),
+        reasoning=str(row["reasoning"]) if row["reasoning"] is not None else None,
+        feeling=json.loads(row["feeling_json"]) if row["feeling_json"] else None,
+        s=float(row["s"]),
+        d0=float(row["d0"]),
+        e0=float(row["e0"]),
+        c=float(row["c"]),
+        i=float(row["i"]),
+        f0=int(row["f0"]),
+        last_recalled_at=row["last_recalled_at"],
+        recall_count=int(row["recall_count"]),
     )
 
 

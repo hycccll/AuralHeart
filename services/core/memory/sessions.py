@@ -29,6 +29,13 @@ class MessageRow:
     proactive: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class HistoryPage:
+    messages: list[MessageRow]
+    has_more: bool
+    next_cursor: int | None
+
+
 class ConversationStore:
     """最小会话/消息读写。"""
 
@@ -217,6 +224,60 @@ class ConversationStore:
         finally:
             connection.close()
         return _row_to_message(row) if row is not None else None
+
+    def history_page(
+        self,
+        session_id: str,
+        *,
+        limit_turns: int = 12,
+        before_rowid: int | None = None,
+    ) -> HistoryPage:
+        """按 turn 倒序取最近 N 轮（旧→新返回），游标取页内最早消息 rowid。
+
+        turn 内消息不会被分页切开；turn_id 为空的旧消息按单条视作一轮。
+        """
+        limit_turns = max(1, min(limit_turns, 50))
+        connection = self._database.connect()
+        try:
+            key_sql = (
+                "CASE WHEN turn_id IS NULL OR turn_id = '' THEN 'message:' || id ELSE turn_id END"
+            )
+            where = "session_id = ?"
+            params: list[object] = [session_id]
+            if before_rowid is not None:
+                where += " AND rowid < ?"
+                params.append(before_rowid)
+            rows = connection.execute(
+                f"SELECT {key_sql} AS turn_key, MAX(rowid) AS last_rowid "
+                f"FROM messages WHERE {where} GROUP BY turn_key "
+                "ORDER BY last_rowid DESC LIMIT ?",
+                (*params, limit_turns + 1),
+            ).fetchall()
+            has_more = len(rows) > limit_turns
+            page_keys = [str(row["turn_key"]) for row in rows[:limit_turns]]
+            if not page_keys:
+                return HistoryPage(messages=[], has_more=False, next_cursor=None)
+            normal = [key for key in page_keys if not key.startswith("message:")]
+            standalone = [key[len("message:") :] for key in page_keys if key.startswith("message:")]
+            conditions: list[str] = []
+            msg_params: list[object] = [session_id]
+            if normal:
+                conditions.append("turn_id IN (" + ",".join("?" for _ in normal) + ")")
+                msg_params.extend(normal)
+            if standalone:
+                conditions.append("id IN (" + ",".join("?" for _ in standalone) + ")")
+                msg_params.extend(standalone)
+            msg_rows = connection.execute(
+                "SELECT rowid AS rowid, * FROM messages WHERE session_id = ? AND ("
+                + " OR ".join(conditions)
+                + ") ORDER BY rowid ASC",
+                msg_params,
+            ).fetchall()
+        finally:
+            connection.close()
+        messages = [_row_to_message(row) for row in msg_rows]
+        next_cursor = int(msg_rows[0]["rowid"]) if has_more and msg_rows else None
+        return HistoryPage(messages=messages, has_more=has_more, next_cursor=next_cursor)
 
     def last_user_message(self, session_id: str) -> MessageRow | None:
         connection = self._database.connect()

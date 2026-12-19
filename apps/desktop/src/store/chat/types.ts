@@ -10,6 +10,7 @@ import type { WsErrorEvent, WsPhase } from "../../api/wsClient";
 export type ChatRole = "user" | "assistant";
 
 export type ChatMessageStatus = "streaming" | "done" | "cancelled" | "error" | "interrupted";
+export type HistoryLoadingMode = "initial" | "earlier";
 
 export interface ChatMessage {
   id: string;
@@ -28,6 +29,7 @@ export interface ChatMessage {
   finishReason: string | null;
   errorCode?: string | null;
   errorLabel?: string | null;
+  proactive?: boolean;
 }
 
 export interface BeginTurn {
@@ -77,6 +79,15 @@ export interface ChatDataState {
   toolActivity: ToolActivity | null;
   /** 本地消息 ID 计数，避免用随机数影响测试 */
   counter: number;
+  /** 首屏历史已成功应用（用于区分首次/更早加载失败） */
+  historyLoaded: boolean;
+  /** 历史请求进行中：首次或更早一页 */
+  historyLoading: HistoryLoadingMode | null;
+  /** 最近一次历史加载失败文案 */
+  historyError: string | null;
+  historyHasMore: boolean;
+  /** 下一页（更早）游标：服务端页内最早消息 rowid */
+  historyCursor: number | null;
 }
 
 /** store 的动作签名。 */
@@ -95,6 +106,14 @@ export interface ChatActions {
   noteCancelled(): void;
   interruptCurrentTurn(): void;
   clearError(): void;
+  beginHistoryLoad(mode: HistoryLoadingMode): void;
+  applyHistoryPage(
+    messages: ChatMessage[],
+    hasMore: boolean,
+    nextCursor: number | null,
+    mode: HistoryLoadingMode,
+  ): void;
+  failHistoryLoad(message: string): void;
   reset(): void;
 }
 

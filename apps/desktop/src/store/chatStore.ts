@@ -14,6 +14,7 @@ import type {
   ChatMessageStatus,
   ChatRole,
   ChatState,
+  HistoryLoadingMode,
   TurnFinishInfo,
 } from "./chat/types";
 
@@ -25,6 +26,7 @@ export type {
   ChatMessageStatus,
   ChatRole,
   ChatState,
+  HistoryLoadingMode,
   RetryTurn,
   ToolActivity,
   TurnFinishInfo,
@@ -43,6 +45,11 @@ const INITIAL: ChatDataState = {
   lastTurnFailed: false,
   toolActivity: null,
   counter: 0,
+  historyLoaded: false,
+  historyLoading: null,
+  historyError: null,
+  historyHasMore: false,
+  historyCursor: null,
 };
 
 function now(): number {
@@ -345,6 +352,49 @@ export const useChatStore = create<ChatState>()((set, get) => ({
   },
 
   clearError: () => set({ error: null }),
+
+  beginHistoryLoad: (mode: HistoryLoadingMode) => set({ historyLoading: mode, historyError: null }),
+
+  applyHistoryPage: (messages, hasMore, nextCursor, mode) => {
+    const state = get();
+    if (mode === "earlier") {
+      const seen = new Set(
+        state.messages
+          .map((message) => message.messageId)
+          .filter((messageId): messageId is string => messageId !== null),
+      );
+      const fresh = messages.filter(
+        (message) => message.messageId === null || !seen.has(message.messageId),
+      );
+      set({
+        messages: [...fresh, ...state.messages],
+        historyLoaded: true,
+        historyLoading: null,
+        historyError: null,
+        historyHasMore: hasMore,
+        historyCursor: nextCursor,
+      });
+      return;
+    }
+    const historyIds = new Set(
+      messages
+        .map((message) => message.messageId)
+        .filter((messageId): messageId is string => messageId !== null),
+    );
+    const local = state.messages.filter(
+      (message) => message.messageId === null || !historyIds.has(message.messageId),
+    );
+    set({
+      messages: [...messages, ...local],
+      historyLoaded: true,
+      historyLoading: null,
+      historyError: null,
+      historyHasMore: hasMore,
+      historyCursor: nextCursor,
+    });
+  },
+
+  failHistoryLoad: (message) => set({ historyLoading: null, historyError: message }),
 
   reset: () => set({ ...INITIAL }),
 }));

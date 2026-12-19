@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { connectChat } from "../chat/chatRuntime";
+import { loadInitialHistory } from "../chat/history";
 import ChatView from "../views/ChatView";
 import DebugView from "../views/DebugView";
 import HomeView from "../views/HomeView";
@@ -24,6 +25,7 @@ export default function App() {
   // 连接在应用级建立并保持：切页不会断开重连。
   useEffect(() => {
     connectChat();
+    void loadInitialHistory();
   }, []);
 
   return (

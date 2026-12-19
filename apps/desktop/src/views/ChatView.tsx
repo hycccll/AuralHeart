@@ -8,6 +8,7 @@ import {
   retryLastMessage,
   sendChatMessage,
 } from "../chat/chatRuntime";
+import { loadEarlierHistory, loadInitialHistory } from "../chat/history";
 import CharacterPlaceholder from "../components/CharacterPlaceholder";
 import { StatusBadge, type BadgeTone } from "../components/StatusBadge";
 import { settingsRepository } from "../settings/settings";
@@ -120,18 +121,31 @@ export default function ChatView() {
   const lastTurnFailed = useChatStore((state) => state.lastTurnFailed);
   const toolActivity = useChatStore((state) => state.toolActivity);
   const clearError = useChatStore((state) => state.clearError);
+  const historyLoaded = useChatStore((state) => state.historyLoaded);
+  const historyLoading = useChatStore((state) => state.historyLoading);
+  const historyError = useChatStore((state) => state.historyError);
+  const historyHasMore = useChatStore((state) => state.historyHasMore);
 
   const [draft, setDraft] = useState("");
   /** 空态文案依据：GET /settings 是否已填 base_url/model（每次进入聊天页重新读）。 */
   const [settingsState, setSettingsState] = useState<ChatSettingsState>("unknown");
   const listRef = useRef<HTMLDivElement | null>(null);
+  /** 「加载更早」前记下的滚动锚点；prepend 后用来恢复视觉位置。 */
+  const historyAnchorRef = useRef<{ height: number; top: number } | null>(null);
 
   // 新消息/流式增量时贴底滚动。
   useEffect(() => {
     const list = listRef.current;
-    if (list) {
-      list.scrollTop = list.scrollHeight;
+    if (!list) {
+      return;
     }
+    const anchor = historyAnchorRef.current;
+    if (anchor !== null) {
+      historyAnchorRef.current = null;
+      list.scrollTop = anchor.top + (list.scrollHeight - anchor.height);
+      return;
+    }
+    list.scrollTop = list.scrollHeight;
   }, [messages, streaming]);
 
   useEffect(() => {
@@ -177,6 +191,25 @@ export default function ChatView() {
     }
   }
 
+  function handleLoadEarlier(): void {
+    if (historyLoading !== null || !historyHasMore) {
+      return;
+    }
+    const list = listRef.current;
+    if (list) {
+      historyAnchorRef.current = { height: list.scrollHeight, top: list.scrollTop };
+    }
+    void loadEarlierHistory();
+  }
+
+  function handleRetryHistory(): void {
+    if (historyLoaded) {
+      handleLoadEarlier();
+    } else {
+      void loadInitialHistory();
+    }
+  }
+
   const canRetry = lastTurnFailed && !streaming && messages.length > 0;
   const toolLine = describeToolActivity(toolActivity);
   const hasStreamingBubble = messages.some(
@@ -217,7 +250,22 @@ export default function ChatView() {
           aria-label="对话记录"
           aria-live="polite"
         >
-          {messages.length === 0 ? (
+          {messages.length === 0 && historyLoading === "initial" ? (
+            <p className="py-10 text-center text-sm text-slate-500">正在读取历史记录…</p>
+          ) : messages.length === 0 && historyError ? (
+            <div className="mx-auto max-w-md space-y-2 py-10 text-center text-sm text-slate-500">
+              <p role="alert" className="text-amber-300">
+                历史记录加载失败：{historyError}
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadInitialHistory()}
+                className="rounded border border-night-700 px-3 py-1 text-xs text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+              >
+                重试加载历史
+              </button>
+            </div>
+          ) : messages.length === 0 ? (
             <div className="mx-auto max-w-md space-y-2 py-10 text-center text-sm text-slate-500">
               <p>她还没完全醒来，但已经在听你说话了。</p>
               <p className={settingsState === "missing" ? "text-amber-300/80" : "text-slate-500"}>
@@ -230,7 +278,39 @@ export default function ChatView() {
               ) : null}
             </div>
           ) : (
-            messages.map((message) => <MessageBubble key={message.id} message={message} />)
+            <>
+              {historyHasMore || historyLoading === "earlier" || historyError !== null ? (
+                <div className="flex flex-wrap items-center justify-center gap-2 py-1 text-[11px] text-slate-500">
+                  {historyLoading === "earlier" ? <span>正在加载更早的消息…</span> : null}
+                  {historyError !== null && historyLoading === null ? (
+                    <>
+                      <span role="alert" className="text-amber-300">
+                        历史加载失败：{historyError}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleRetryHistory}
+                        className="rounded border border-night-700 px-2 py-0.5 text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+                      >
+                        重试
+                      </button>
+                    </>
+                  ) : null}
+                  {historyHasMore && historyLoading === null && historyError === null ? (
+                    <button
+                      type="button"
+                      onClick={handleLoadEarlier}
+                      className="rounded border border-night-700 px-2 py-0.5 text-slate-300 transition hover:border-glow-400/50 hover:text-glow-300"
+                    >
+                      加载更早的消息
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {messages.map((message) => (
+                <MessageBubble key={message.id} message={message} />
+              ))}
+            </>
           )}
         </div>
       </div>

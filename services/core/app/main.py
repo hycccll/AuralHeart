@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 
 from agent.tools import MemoryToolbox
 from app import __version__
+from app.character_api import register_character_routes
 from app.cors import add_cors
 from app.debug_api import register_debug_routes
 from app.history_api import register_history_routes
@@ -139,6 +140,7 @@ def create_app(
     app.state.memory_store = memory_store
     register_memory_routes(app, memory_store)
     register_history_routes(app, runtime.conversations)
+    register_character_routes(app, runtime.person_store)
     register_debug_routes(app, runtime.settings, debug_store)
 
     hub = ConnectionHub()

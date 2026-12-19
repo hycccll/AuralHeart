@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 
 import { connectChat } from "../chat/chatRuntime";
 import { loadInitialHistory } from "../chat/history";
+import CharacterStatusRail from "../components/CharacterStatusRail";
 import ChatView from "../views/ChatView";
 import DebugView from "../views/DebugView";
 import HomeView from "../views/HomeView";
 import MemoryView from "../views/MemoryView";
 import SettingsView from "../views/SettingsView";
+import { applySavedWindowSize } from "./windowSize";
 
 type View = "chat" | "memories" | "settings" | "status" | "debug";
 
@@ -26,7 +28,7 @@ function NavGlyph({ view }: { view: View }) {
     strokeWidth: 1.6,
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
-    className: "h-5 w-5",
+    className: "h-4 w-4",
     "aria-hidden": true,
   };
   if (view === "chat") {
@@ -69,7 +71,7 @@ function NavGlyph({ view }: { view: View }) {
   );
 }
 
-/** 应用装配入口：全屏夜色书房舞台 + 左侧竖导航 + 玻璃页面。 */
+/** 应用装配入口：全屏夜色书房舞台 + 顶部导航 + 左侧角色状态 + 玻璃页面。 */
 export default function App() {
   const [view, setView] = useState<View>("chat");
 
@@ -77,56 +79,51 @@ export default function App() {
   useEffect(() => {
     connectChat();
     void loadInitialHistory();
+    void applySavedWindowSize();
   }, []);
 
   return (
-    <div className="relative h-screen overflow-hidden bg-night-950 text-[#e8e3d8]">
+    <div className="relative flex h-screen flex-col overflow-hidden bg-night-950 text-[#e8e3d8]">
       <div aria-hidden="true" className="absolute inset-0">
         <div className="absolute inset-0 bg-[url('/backgrounds/night-studio.png')] bg-cover bg-center" />
         <div className="stage-shade absolute inset-0" />
       </div>
 
-      <div className="relative z-10 flex h-full min-w-0">
-        <aside
+      <header className="relative z-20 flex shrink-0 items-center justify-center px-3 pt-3">
+        <nav
           aria-label="主导航"
-          className="flex w-[76px] shrink-0 flex-col items-center border-r border-white/[0.06] bg-[#040913]/55 px-2 py-4 backdrop-blur-xl"
+          className="glass-panel flex items-center gap-0.5 rounded-full px-1.5 py-1"
         >
-          <div
-            title="聆心"
-            className="mb-7 flex h-11 w-11 items-center justify-center rounded-2xl border border-[#f2c078]/30 bg-[#f2c078]/10 font-serif text-2xl text-[#f2c078] shadow-[0_0_24px_-10px_rgba(242,192,120,0.5)]"
-          >
-            聆
-          </div>
-          <nav className="flex flex-1 flex-col items-center gap-1.5">
-            {NAV.map((item) => {
-              const active = view === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  title={item.label}
-                  onClick={() => setView(item.id)}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex w-full flex-col items-center gap-1 rounded-2xl px-1 py-2.5 text-[10px] tracking-wider transition ${
-                    active
-                      ? "bg-[#f2c078]/15 text-[#f5d9ac] shadow-[inset_0_0_0_1px_rgba(242,192,120,0.16)]"
-                      : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
-                  }`}
-                >
-                  <NavGlyph view={item.id} />
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
-          <p className="mt-3 text-[9px] tracking-[0.28em] text-slate-600">A.H.</p>
-        </aside>
+          {NAV.map((item) => {
+            const active = view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                onClick={() => setView(item.id)}
+                aria-current={active ? "page" : undefined}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] tracking-wider transition ${
+                  active
+                    ? "bg-glow-400/15 text-glow-300 shadow-[inset_0_0_0_1px_rgba(242,192,120,0.16)]"
+                    : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
+                }`}
+              >
+                <NavGlyph view={item.id} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </header>
 
+      <div className="relative z-10 flex min-h-0 flex-1">
+        <CharacterStatusRail />
         <div className="relative min-h-0 min-w-0 flex-1">
           {view === "chat" ? (
             <ChatView />
           ) : (
-            <div className="flex h-full min-h-0 justify-center p-3 lg:p-5">
+            <div className="flex h-full min-h-0 justify-center p-3 lg:p-4">
               <div className="glass-panel flex h-full min-h-0 w-full max-w-6xl flex-col overflow-hidden">
                 <div className="min-h-0 flex-1 overflow-y-auto">
                   {view === "memories" ? (

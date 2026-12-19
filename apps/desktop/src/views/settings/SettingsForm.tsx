@@ -18,6 +18,7 @@ import ActiveSettings from "./ActiveSettings";
 import ContextWindowSection from "./ContextWindowSection";
 import CredentialsSection from "./CredentialsSection";
 import DebugSection from "./DebugSection";
+import WindowSizeSection from "./WindowSizeSection";
 import ModelSection from "./ModelSection";
 import ProactiveSection from "./ProactiveSection";
 
@@ -179,6 +180,8 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
           busy={busy}
           onChange={(checked) => update("debug_enabled", checked)}
         />
+
+        <WindowSizeSection />
 
         <div className="flex flex-wrap items-center gap-3">
           <button

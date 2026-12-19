@@ -30,6 +30,18 @@
     -webkit-backdrop-filter: blur(22px) saturate(115%);
   }
 
+  /* 玻璃面板内不显示系统滚动条：保留滚轮/触摸滚动，视觉上不再出现截图里那根灰条 */
+  .glass-panel,
+  .glass-panel * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .glass-panel::-webkit-scrollbar,
+  .glass-panel *::-webkit-scrollbar {
+    display: none;
+  }
+
   .stage-shade {
     background:
       linear-gradient(

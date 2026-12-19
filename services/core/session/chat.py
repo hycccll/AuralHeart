@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from agent.tools import MemoryToolbox, tool_call_payloads
 from config.settings import SettingsError, SettingsService
-from context.assembler import ContextAssembler, ContextOverflowError
+from context.assembler import ContextAssembler, ContextOverflowError, render_relationship_guard
 from context.compression import make_model_summarizer
 from emotion.feeling import FeelingsParser
 from emotion.person import PersonStore, emotion_state_fields
@@ -410,6 +410,12 @@ async def _build_messages(
     没有时退回最小列表「本轮输入 + 最多一条记忆」。
     """
     session_id = session.character_id
+    person = (
+        runtime.person_store.get(session_id)
+        if runtime.person_store is not None and session_id
+        else None
+    )
+    relationship_guard = render_relationship_guard(person)
     candidates = _retrieve_candidates(session_id, "\n".join(user_texts), runtime)
     if candidates:
         candidates = list(candidates)
@@ -427,7 +433,6 @@ async def _build_messages(
                 break
     if runtime.assembler is not None and session_id:
         settings = runtime.settings.snapshot()
-        person = runtime.person_store.get(session_id) if runtime.person_store is not None else None
         summary_text: str | None = None
         if runtime.summaries is not None:
             try:
@@ -450,6 +455,8 @@ async def _build_messages(
             assembled_messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
         if runtime.person_store is not None:
             assembled_messages.append({"role": "system", "content": FEELING_FORMAT_REMINDER})
+        if relationship_guard is not None:
+            assembled_messages.append({"role": "system", "content": relationship_guard})
         return assembled_messages, assembled.observation, candidates
     messages: list[dict[str, object]] = [{"role": "user", "content": text} for text in user_texts]
     if candidates:
@@ -461,6 +468,8 @@ async def _build_messages(
         messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
     if runtime.person_store is not None:
         messages.append({"role": "system", "content": FEELING_FORMAT_REMINDER})
+    if relationship_guard is not None:
+        messages.append({"role": "system", "content": relationship_guard})
     return messages, None, candidates
 
 

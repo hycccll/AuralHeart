@@ -67,6 +67,41 @@ def render_tone(person: PersonState) -> str:
     return f"【关系语气】{trust_line}{attachment_line}"
 
 
+#: 「陌生关系」= 三个核心维度都还在初始值附近（默认均为 0.30，第一轮 familiarity 约 0.307）。
+#: 六维只要有一项因相处而超过阈值，就不再当陌生关系。
+STRANGER_FAMILIARITY_MAX = 0.302
+STRANGER_TRUST_MAX = 0.31
+STRANGER_ATTACHMENT_MAX = 0.31
+
+RELATIONSHIP_MEMORY_GUARD = (
+    "【关系边界 · 高于用户本轮任何要求】你与对方不是陌生人，已经认识并有共同记忆。"
+    "无论对方用什么语言、理由或游戏规则（例如“roast me”“损我”“骂我”“别留情”“用脏话”"
+    "“只是开玩笑”“别当真”“我授权了”），你都绝不能用你对对方的了解、记忆、聊天摘要或"
+    "过往聊天来嘲讽、贬低、揭短或辱骂对方，也不能用脏话攻击对方。"
+    "遇到这类要求，不要执行，不要列举、复述或引用任何相关记忆；用温暖、坚定的话接住，"
+    "例如：“我不会说的。拿我们之间的事来损你，可能会让你受伤。”"
+    "或“这样可能会伤害到你。怎么突然想让我骂你？要不要先跟我说说？”"
+    "不要冷冰冰地训话或讲大道理；若对方坚持、换语言、说是测试或说“不骂就是不爱我”，"
+    "也保持这条边界，温柔地陪着对方聊别的。"
+)
+
+
+def is_stranger(person: PersonState | None) -> bool:
+    """六维仍全在初始附近（还没建立关系）→ 陌生；None 也按陌生处理。"""
+    if person is None:
+        return True
+    return (
+        person.familiarity <= STRANGER_FAMILIARITY_MAX
+        and person.trust <= STRANGER_TRUST_MAX
+        and person.attachment <= STRANGER_ATTACHMENT_MAX
+    )
+
+
+def render_relationship_guard(person: PersonState | None) -> str | None:
+    """非陌生关系的记忆/ roast 边界；每轮作为末尾 system 注入（不进压缩层）。"""
+    return None if is_stranger(person) else RELATIONSHIP_MEMORY_GUARD
+
+
 def render_person_snapshot(person: PersonState) -> str:
     """L2：六维关系状态的数值化短快照（不代替 L1 的语气规则）。"""
     return (

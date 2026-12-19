@@ -59,6 +59,9 @@ class Candidate:
     created_at: str
     importance: float
     score: float
+    #: 读取时派生的细节可回忆度；低于重建阈值时在装配前尝试重建。
+    detail: float = 1.0
+    refs: tuple[str, ...] = ()
 
 
 def r_score(
@@ -152,10 +155,16 @@ class MemoryRetriever:
                     created_at=record.created_at,
                     importance=record.importance,
                     score=score,
+                    detail=derive_state(record, current).d,
+                    refs=record.refs,
                 )
             )
         results.sort(key=lambda candidate: (candidate.score, candidate.created_at), reverse=True)
         return results[:k]
+
+    def get_record(self, memory_id: str) -> MemoryRecord | None:
+        """按 id 取原记录（重建时用；不改原文）。"""
+        return self._store.get(memory_id)
 
     def mark_injected(self, memory_ids: list[str], now: datetime | None = None) -> None:
         """这些候选真的进了上下文：记一次召回（触发压制、Recall 项上升）。"""

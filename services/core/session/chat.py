@@ -37,6 +37,7 @@ from intent.classifier import classify_intent
 from intent.quota import DEFAULT_QUOTA
 from memory.db import utc_now_iso
 from memory.extract import extract_memory_candidates
+from memory.reconstruct import maybe_reconstruct_candidate, reconstruction_needed
 from memory.retrieval import Candidate, MemoryRetriever
 from memory.sessions import ConversationStore
 from memory.store import MemoryRecord, new_memory_id
@@ -334,6 +335,20 @@ async def _build_messages(
     """
     session_id = session.character_id
     candidates = _retrieve_candidates(session_id, "\n".join(user_texts), runtime)
+    if candidates:
+        candidates = list(candidates)
+        for index, candidate in enumerate(candidates):
+            if not reconstruction_needed(candidate):
+                continue
+            reflected, new_record = await maybe_reconstruct_candidate(
+                candidate,
+                runtime=runtime,
+                provider=provider,
+                context_text="\n".join(user_texts),
+            )
+            if new_record is not None:
+                candidates[index] = reflected
+                break
     if runtime.assembler is not None and session_id:
         settings = runtime.settings.snapshot()
         person = runtime.person_store.get(session_id) if runtime.person_store is not None else None

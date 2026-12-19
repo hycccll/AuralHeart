@@ -66,7 +66,11 @@ def render_tone(person: PersonState) -> str:
     return f"【关系语气】{trust_line}{attachment_line}"
 
 
-_L3_HEADER = "【可参考的记忆】"
+_L3_HEADER = (
+    "【可参考的记忆】（来源标记：remembered_fact=你确实记得；"
+    "reconstructed_detail=记忆有些模糊，只能用“我好像记得/大概”这类不确定说法；"
+    "inferred_detail=推测，用“我猜”）"
+)
 _OLDER_HEADER = "【更早的对话摘要】"
 _RECENT_HEADER = "【近期对话摘要】"
 

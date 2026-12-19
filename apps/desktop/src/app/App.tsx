@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { connectChat } from "../chat/chatRuntime";
 import { loadInitialHistory } from "../chat/history";
+import { TIME_BANDS, useTimeOfDay } from "./timeOfDay";
 import CharacterStatusRail from "../components/CharacterStatusRail";
 import ChatView from "../views/ChatView";
 import DebugView from "../views/DebugView";
@@ -74,6 +75,7 @@ function NavGlyph({ view }: { view: View }) {
 /** 应用装配入口：全屏夜色书房舞台 + 顶部导航 + 左侧角色状态 + 玻璃页面。 */
 export default function App() {
   const [view, setView] = useState<View>("chat");
+  const timeOfDay = useTimeOfDay();
 
   // 连接与历史加载在应用级建立并保持：切页不会断开重连。
   useEffect(() => {
@@ -83,9 +85,21 @@ export default function App() {
   }, []);
 
   return (
-    <div className="relative flex h-screen flex-col overflow-hidden bg-night-950 text-[#e8e3d8]">
+    <div
+      className="relative flex h-screen flex-col overflow-hidden bg-night-950 text-[#e8e3d8]"
+      data-time-of-day={timeOfDay.id}
+    >
       <div aria-hidden="true" className="absolute inset-0">
-        <div className="absolute inset-0 bg-[url('/backgrounds/night-studio.png')] bg-cover bg-center" />
+        {TIME_BANDS.map((band) => (
+          <div
+            key={band.id}
+            className="absolute inset-0 bg-cover bg-center transition-opacity duration-[1200ms] ease-out"
+            style={{
+              backgroundImage: `url("${band.image}")`,
+              opacity: band.id === timeOfDay.id ? 1 : 0,
+            }}
+          />
+        ))}
         <div className="stage-shade absolute inset-0" />
       </div>
 
@@ -121,7 +135,7 @@ export default function App() {
         <CharacterStatusRail />
         <div className="relative min-h-0 min-w-0 flex-1">
           {view === "chat" ? (
-            <ChatView />
+            <ChatView timeLabel={timeOfDay.label} />
           ) : (
             <div className="flex h-full min-h-0 justify-center p-3 lg:p-4">
               <div className="glass-panel flex h-full min-h-0 w-full max-w-6xl flex-col overflow-hidden">

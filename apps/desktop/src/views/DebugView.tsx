@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { coreBaseUrl } from "../api/client";
+import { TIME_BANDS, setTimePreview, useTimeOfDay } from "../app/timeOfDay";
 
 const SESSION_ID = "lingxin";
 
@@ -95,6 +96,7 @@ export default function DebugView() {
   const [loading, setLoading] = useState(true);
   const [reloadToken, setReloadToken] = useState(0);
   const [clearing, setClearing] = useState(false);
+  const timeOfDay = useTimeOfDay();
   const base = coreBaseUrl().replace(/\/+$/, "");
 
   useEffect(() => {
@@ -165,6 +167,34 @@ export default function DebugView() {
           </button>
         </div>
       </header>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-night-700 bg-night-900/60 p-3 text-[11px] text-slate-400">
+        <span className="mr-1">
+          背景时段：{timeOfDay.label}
+          {timeOfDay.preview ? "（调试预览中）" : "（跟随本机时间）"}
+        </span>
+        {TIME_BANDS.map((band) => (
+          <button
+            key={band.id}
+            type="button"
+            onClick={() => setTimePreview(band.id)}
+            className={`rounded-full border px-2.5 py-1 transition ${
+              timeOfDay.id === band.id
+                ? "border-glow-400/50 bg-glow-400/10 text-glow-300"
+                : "border-white/10 text-slate-400 hover:border-glow-400/40 hover:text-glow-300"
+            }`}
+          >
+            {band.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setTimePreview(null)}
+          className="rounded-full border border-white/10 px-2.5 py-1 text-slate-400 transition hover:border-glow-400/40 hover:text-glow-300"
+        >
+          跟随现实时间
+        </button>
+      </div>
 
       {loading ? <p className="text-sm text-slate-500">正在读取调试记录…</p> : null}
       {error ? (

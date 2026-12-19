@@ -18,6 +18,7 @@ const VALID: ModelSettings = {
   model: "demo-model",
   tools_enabled: true,
   context_window_tokens: 262144,
+  recent_turns: 8,
 };
 
 const SNAPSHOT = {
@@ -26,6 +27,7 @@ const SNAPSHOT = {
   tools_enabled: true,
   has_api_key: true,
   context_window_tokens: 262144,
+  recent_turns: 8,
 };
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -58,6 +60,7 @@ describe("默认值", () => {
     expect(DEFAULT_MODEL_SETTINGS.model).toBe("");
     expect(DEFAULT_MODEL_SETTINGS.tools_enabled).toBe(false);
     expect(DEFAULT_MODEL_SETTINGS.context_window_tokens).toBe(262144);
+    expect(DEFAULT_MODEL_SETTINGS.recent_turns).toBe(8);
   });
 });
 
@@ -97,6 +100,11 @@ describe("validateModelSettings", () => {
       validateModelSettings({ ...VALID, context_window_tokens: 2000001 }).context_window_tokens,
     ).toBeDefined();
     expect(validateModelSettings({ ...VALID, context_window_tokens: 1_048_576 })).toEqual({});
+    expect(validateModelSettings({ ...VALID, recent_turns: 51 }).recent_turns).toContain(
+      "最近对话轮数",
+    );
+    expect(validateModelSettings({ ...VALID, recent_turns: -1 }).recent_turns).toBeDefined();
+    expect(validateModelSettings({ ...VALID, recent_turns: 0 })).toEqual({});
   });
 });
 
@@ -113,6 +121,7 @@ describe("normalizeSnapshot", () => {
       tools_enabled: false,
       has_api_key: false,
       context_window_tokens: 262144,
+      recent_turns: 8,
     });
     expect(
       normalizeSnapshot({ ...SNAPSHOT, context_window_tokens: 1_048_576 }).context_window_tokens,
@@ -124,6 +133,8 @@ describe("normalizeSnapshot", () => {
       ...DEFAULT_MODEL_SETTINGS,
       has_api_key: false,
     });
+    expect(normalizeSnapshot({ ...SNAPSHOT, recent_turns: 12 }).recent_turns).toBe(12);
+    expect(normalizeSnapshot({ ...SNAPSHOT, recent_turns: 999 }).recent_turns).toBe(8);
   });
 });
 
@@ -147,6 +158,7 @@ describe("buildSettingsPatch", () => {
         model: " demo-model ",
         tools_enabled: true,
         context_window_tokens: 262144,
+        recent_turns: 8,
       },
       "",
     );
@@ -185,6 +197,7 @@ describe("HTTP 设置仓库", () => {
       model: "demo-model",
       tools_enabled: true,
       context_window_tokens: 262144,
+      recent_turns: 8,
     });
     expect("api_key" in body).toBe(false);
   });

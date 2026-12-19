@@ -8,6 +8,7 @@ const EMPTY = {
   tools_enabled: false,
   has_api_key: false,
   context_window_tokens: 262144,
+  recent_turns: 8,
 };
 
 describe("settingsChatState", () => {

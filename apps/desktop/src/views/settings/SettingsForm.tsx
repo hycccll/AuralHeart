@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   buildSettingsPatch,
   DEFAULT_CONTEXT_WINDOW_TOKENS,
+  DEFAULT_RECENT_TURNS,
   describeSettingsError,
   hasSettingsErrors,
   validateModelSettings,
@@ -34,6 +35,7 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
     model: "",
     tools_enabled: false,
     context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
+    recent_turns: DEFAULT_RECENT_TURNS,
   });
   /** 用户本次输入的新密钥；提交成功后清空，界面只保留「已保存」占位。 */
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -68,6 +70,7 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
           model: snapshot.model,
           tools_enabled: snapshot.tools_enabled,
           context_window_tokens: snapshot.context_window_tokens,
+          recent_turns: snapshot.recent_turns,
         });
         setApiKeyInput("");
         setHasApiKey(snapshot.has_api_key);
@@ -133,6 +136,7 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
         model: snapshot.model,
         tools_enabled: snapshot.tools_enabled,
         context_window_tokens: snapshot.context_window_tokens,
+        recent_turns: snapshot.recent_turns,
       });
       setApiKeyInput("");
       setHasApiKey(snapshot.has_api_key);
@@ -167,8 +171,11 @@ export default function SettingsForm({ repository }: SettingsFormProps) {
         <ContextWindowSection
           value={form.context_window_tokens}
           error={errors.context_window_tokens}
+          recentTurns={form.recent_turns}
+          recentTurnsError={errors.recent_turns}
           busy={busy}
           onChange={(value) => update("context_window_tokens", value)}
+          onRecentTurnsChange={(value) => update("recent_turns", value)}
         />
 
         <CredentialsSection

@@ -113,7 +113,7 @@ def test_context_window_setting_drives_overflow_compression(tmp_path: Path) -> N
     conversations.add_message("char-001", "assistant", "最近的回答")
 
     service = support_chat.make_settings(tmp_path)
-    service.patch({"context_window_tokens": 1024})
+    service.patch({"context_window_tokens": 1024, "recent_turns": 16})
     provider = _SummarizingProvider()
     runtime = ChatRuntime(
         service,

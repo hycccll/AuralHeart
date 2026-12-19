@@ -1,8 +1,11 @@
-"""上下文装配（阶段 0 重构）：五层 + 用户窗口 token 预算 + 超窗逐层压缩。
+"""上下文装配（阶段 0 重构）：五层 + 最近数轮 + 小窗口超窗逐层压缩。
 
 - **没有字符硬上限**：窗口来自用户设置（contextWindowTokens），由聊天运行时传入。
-- 未超窗时原样装配：L1 人设 → L3 记忆 → L4 历史 → L5 当轮；L2 等 M5 有数据再接入。
-- 超窗时从低优先级到高优先级逐层压缩（摘要），不丢弃整层、不截断 L5：
+- **历史只带最近 recent_turns 轮**（设置项，默认 8 轮）：不按窗口“装得下就全带”，
+  避免每轮 token 费用随窗口变大而暴增；轮数动态可配。
+- 未超窗时原样装配：L1 人设 → L3 记忆 → L4 最近数轮 → L5 当轮；L2 等 M5 接入。
+- 超窗压缩是**小窗口模型的特调兜底**：大窗口模型带上最近数轮通常远用不到。
+  万一仍超窗，从低优先级到高优先级逐层压缩（摘要），不丢弃整层、不截断 L5：
   1) L4 更早轮次（最近两轮之外）合成「更早的对话摘要」；
   2) L3 记忆块；
   3) L1 人设；
@@ -19,7 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from config.settings import DEFAULT_CONTEXT_WINDOW_TOKENS
+from config.settings import DEFAULT_CONTEXT_WINDOW_TOKENS, DEFAULT_RECENT_TURNS
 from context.compression import MIN_SUMMARY_TOKENS, Summarizer, summarize_text
 from context.tokens import estimate_message_tokens, estimate_messages_tokens, estimate_tokens
 from memory.retrieval import Candidate
@@ -93,12 +96,16 @@ class ContextAssembler:
         *,
         persona: str = DEFAULT_PERSONA,
         window_tokens: int = DEFAULT_CONTEXT_WINDOW_TOKENS,
+        recent_turns: int = DEFAULT_RECENT_TURNS,
     ) -> None:
         if window_tokens <= 0:
             raise ValueError("window_tokens 必须大于 0")
+        if recent_turns < 0:
+            raise ValueError("recent_turns 不能为负数")
         self._conversations = conversations
         self._persona = persona
         self._window_tokens = window_tokens
+        self._recent_turns = recent_turns
 
     async def build(
         self,
@@ -107,18 +114,22 @@ class ContextAssembler:
         candidates: Sequence[Candidate] = (),
         *,
         window_tokens: int | None = None,
+        recent_turns: int | None = None,
         summarize: Summarizer | None = None,
     ) -> AssembledContext:
-        """装配本轮 prompt；未超窗时保持全部原文，超窗时逐层摘要压缩。"""
+        """装配本轮 prompt；历史只取最近 N 轮，未超窗保持原文，超窗逐层摘要压缩。"""
         window = self._window_tokens if window_tokens is None else window_tokens
         if window <= 0:
             raise ValueError("window_tokens 必须大于 0")
+        turn_limit = self._recent_turns if recent_turns is None else recent_turns
+        if turn_limit < 0:
+            raise ValueError("recent_turns 不能为负数")
 
         persona = self._persona
         memory_lines = [render_candidate(candidate) for candidate in candidates]
         memory_text = f"{_L3_HEADER}\n" + "\n".join(memory_lines) if memory_lines else None
 
-        rows = self._conversations.all_messages(session_id)
+        rows = self._conversations.recent_messages(session_id, limit=turn_limit * 2)
         history: list[dict[str, object]] = [
             {"role": row.role, "content": row.content} for row in rows
         ]

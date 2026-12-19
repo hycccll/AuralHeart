@@ -224,18 +224,20 @@ async def _build_messages(
 ) -> tuple[list[dict[str, object]], dict[str, object] | None]:
     """装配本轮 prompt（L1 人设 + L3 记忆 + L4 历史 + L5 当轮）。
 
-    有 ``ContextAssembler`` 时走它：窗口取设置里的 ``context_window_tokens``，
-    超窗由当前模型逐层摘要压缩；没有时退回最小列表「本轮输入 + 最多一条记忆」。
+    有 ``ContextAssembler`` 时走它：窗口与最近轮数取设置里的
+    ``context_window_tokens`` / ``recent_turns``，超窗由当前模型逐层摘要压缩；
+    没有时退回最小列表「本轮输入 + 最多一条记忆」。
     """
     session_id = session.character_id
     candidates = _retrieve_candidates(session_id, user_text, runtime)
     if runtime.assembler is not None and session_id:
-        window = runtime.settings.snapshot().context_window_tokens
+        settings = runtime.settings.snapshot()
         assembled = await runtime.assembler.build(
             session_id,
             user_text,
             candidates,
-            window_tokens=window,
+            window_tokens=settings.context_window_tokens,
+            recent_turns=settings.recent_turns,
             summarize=_make_summarizer(provider),
         )
         return assembled.messages, assembled.observation

@@ -28,6 +28,8 @@ export interface ModelSettings {
   tools_enabled: boolean;
   /** 上下文窗口（token）；按接入模型能力选，默认 256k */
   context_window_tokens: number;
+  /** 携带的最近对话轮数；默认 8 轮，控制每轮 token 成本 */
+  recent_turns: number;
 }
 
 /** 上下文窗口可选档位；设置页另有自定义。 */
@@ -35,6 +37,9 @@ export const CONTEXT_WINDOW_OPTIONS = [32768, 65536, 131072, 262144, 524288, 104
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 262144;
 export const MIN_CONTEXT_WINDOW_TOKENS = 1024;
 export const MAX_CONTEXT_WINDOW_TOKENS = 2_000_000;
+export const DEFAULT_RECENT_TURNS = 8;
+export const MIN_RECENT_TURNS = 0;
+export const MAX_RECENT_TURNS = 50;
 
 /** `GET /settings` 返回的快照：不含 api_key 明文。 */
 export interface SettingsSnapshot extends ModelSettings {
@@ -50,6 +55,7 @@ export interface SettingsPatch {
   api_key?: string;
   tools_enabled?: boolean;
   context_window_tokens?: number;
+  recent_turns?: number;
 }
 
 export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
@@ -57,6 +63,7 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   model: "",
   tools_enabled: false,
   context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
+  recent_turns: DEFAULT_RECENT_TURNS,
 };
 
 export type SettingsField = keyof ModelSettings;
@@ -95,6 +102,13 @@ export function validateModelSettings(settings: ModelSettings): SettingsErrors {
   ) {
     errors.context_window_tokens = `上下文窗口必须是 ${MIN_CONTEXT_WINDOW_TOKENS}–${MAX_CONTEXT_WINDOW_TOKENS} 之间的整数（token）`;
   }
+  if (
+    !Number.isInteger(settings.recent_turns) ||
+    settings.recent_turns < MIN_RECENT_TURNS ||
+    settings.recent_turns > MAX_RECENT_TURNS
+  ) {
+    errors.recent_turns = `最近对话轮数必须是 ${MIN_RECENT_TURNS}–${MAX_RECENT_TURNS} 之间的整数`;
+  }
   return errors;
 }
 
@@ -130,6 +144,15 @@ function asContextWindow(value: unknown): number {
     : DEFAULT_CONTEXT_WINDOW_TOKENS;
 }
 
+function asRecentTurns(value: unknown): number {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= MIN_RECENT_TURNS &&
+    value <= MAX_RECENT_TURNS
+    ? value
+    : DEFAULT_RECENT_TURNS;
+}
+
 /** 把 `GET/PATCH /settings` 的响应规整成快照；缺字段用空值，类型不符忽略。 */
 export function normalizeSnapshot(raw: unknown): SettingsSnapshot {
   if (!isRecord(raw)) {
@@ -141,6 +164,7 @@ export function normalizeSnapshot(raw: unknown): SettingsSnapshot {
     tools_enabled: typeof raw.tools_enabled === "boolean" ? raw.tools_enabled : false,
     has_api_key: raw.has_api_key === true,
     context_window_tokens: asContextWindow(raw.context_window_tokens),
+    recent_turns: asRecentTurns(raw.recent_turns),
   };
 }
 
@@ -155,6 +179,7 @@ export function buildSettingsPatch(settings: ModelSettings, apiKeyInput: string)
     model: settings.model.trim(),
     tools_enabled: settings.tools_enabled,
     context_window_tokens: settings.context_window_tokens,
+    recent_turns: settings.recent_turns,
   };
   const apiKey = apiKeyInput.trim();
   if (apiKey.length > 0) {

@@ -34,6 +34,7 @@ SETTING_KEYS: tuple[str, ...] = (
     "api_key",
     "tools_enabled",
     "context_window_tokens",
+    "recent_turns",
 )
 
 #: 上下文窗口（token）可选档位；设置页另允许自定义。
@@ -53,6 +54,11 @@ DEFAULT_CONTEXT_WINDOW_TOKENS = 262_144
 MIN_CONTEXT_WINDOW_TOKENS = 1_024
 MAX_CONTEXT_WINDOW_TOKENS = 2_000_000
 
+#: 历史只带最近的数轮（动态可配），避免“窗口装得下就全带”推高每轮 token 费用。
+DEFAULT_RECENT_TURNS = 8
+MIN_RECENT_TURNS = 0
+MAX_RECENT_TURNS = 50
+
 #: 兼容设置页 F1 的字段名：``tool_calling`` 归一为 ``tools_enabled``。
 FIELD_ALIASES: dict[str, str] = {"tool_calling": "tools_enabled"}
 
@@ -70,6 +76,7 @@ class SettingsSnapshot:
     tools_enabled: bool
     has_api_key: bool
     context_window_tokens: int
+    recent_turns: int
 
     def to_payload(self) -> dict[str, Any]:
         """转成 HTTP 响应体 / 调试输出用的 dict。"""
@@ -79,6 +86,7 @@ class SettingsSnapshot:
             "tools_enabled": self.tools_enabled,
             "has_api_key": self.has_api_key,
             "context_window_tokens": self.context_window_tokens,
+            "recent_turns": self.recent_turns,
         }
 
 
@@ -97,6 +105,7 @@ class SettingsService:
             tools_enabled=_parse_bool(raw.get("tools_enabled", "")),
             has_api_key=bool(raw.get("api_key", "")),
             context_window_tokens=_parse_context_window(raw.get("context_window_tokens", "")),
+            recent_turns=_parse_recent_turns(raw.get("recent_turns", "")),
         )
 
     def patch(self, values: Mapping[str, Any]) -> SettingsSnapshot:
@@ -145,7 +154,13 @@ class SettingsService:
 
     def _normalize_value(self, key: str, value: Any) -> str:
         if key == "context_window_tokens":
-            return str(_normalize_context_window(value))
+            return str(
+                _normalize_int_setting(
+                    key, value, MIN_CONTEXT_WINDOW_TOKENS, MAX_CONTEXT_WINDOW_TOKENS
+                )
+            )
+        if key == "recent_turns":
+            return str(_normalize_int_setting(key, value, MIN_RECENT_TURNS, MAX_RECENT_TURNS))
         if key == "tools_enabled":
             if isinstance(value, bool):
                 return "true" if value else "false"
@@ -190,18 +205,26 @@ def _parse_context_window(value: str) -> int:
     return parsed
 
 
-def _normalize_context_window(value: Any) -> int:
+def _parse_recent_turns(value: str) -> int:
+    """读库里的近期轮数；缺失/损坏时回落默认 8 轮。"""
+    try:
+        parsed = int(value.strip())
+    except ValueError:
+        return DEFAULT_RECENT_TURNS
+    if not MIN_RECENT_TURNS <= parsed <= MAX_RECENT_TURNS:
+        return DEFAULT_RECENT_TURNS
+    return parsed
+
+
+def _normalize_int_setting(name: str, value: Any, minimum: int, maximum: int) -> int:
     if isinstance(value, bool):
-        raise SettingsError("context_window_tokens 必须是整数")
+        raise SettingsError(f"{name} 必须是整数")
     if isinstance(value, int):
         parsed = value
     elif isinstance(value, str) and value.strip().lstrip("-").isdigit():
         parsed = int(value.strip())
     else:
-        raise SettingsError("context_window_tokens 必须是整数")
-    if not MIN_CONTEXT_WINDOW_TOKENS <= parsed <= MAX_CONTEXT_WINDOW_TOKENS:
-        raise SettingsError(
-            "context_window_tokens 必须在 "
-            f"{MIN_CONTEXT_WINDOW_TOKENS}–{MAX_CONTEXT_WINDOW_TOKENS} 之间"
-        )
+        raise SettingsError(f"{name} 必须是整数")
+    if not minimum <= parsed <= maximum:
+        raise SettingsError(f"{name} 必须在 {minimum}–{maximum} 之间")
     return parsed

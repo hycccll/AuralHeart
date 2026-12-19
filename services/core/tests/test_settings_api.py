@@ -48,6 +48,7 @@ def test_get_settings_defaults_and_never_exposes_api_key(tmp_path: Path) -> None
         "tools_enabled": False,
         "has_api_key": False,
         "context_window_tokens": 262144,
+        "recent_turns": 8,
     }
     assert "api_key" not in response.json()
 
@@ -121,6 +122,21 @@ def test_context_window_accepts_numeric_string_and_rejects_invalid(tmp_path: Pat
         with pytest.raises(SettingsError):
             service.patch({"context_window_tokens": invalid})
     assert service.snapshot().context_window_tokens == 1048576
+
+
+def test_recent_turns_defaults_to_8_and_persists(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    assert service.snapshot().recent_turns == 8
+    assert service.patch({"recent_turns": 4}).recent_turns == 4
+    assert service.patch({"recent_turns": "12"}).recent_turns == 12
+    with _client(service) as client:
+        assert client.get("/settings").json()["recent_turns"] == 12
+    assert _service(tmp_path).snapshot().recent_turns == 12
+
+    for invalid in (-1, 51, "many", True, 1.5, None):
+        with pytest.raises(SettingsError):
+            service.patch({"recent_turns": invalid})
+    assert service.snapshot().recent_turns == 12
 
 
 def test_api_key_never_written_to_logs(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

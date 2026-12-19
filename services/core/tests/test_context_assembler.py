@@ -84,8 +84,8 @@ def test_build_without_history_or_candidates(tmp_path: Path) -> None:
     assert context.compressed is False
 
 
-def test_all_recent_history_is_kept_within_default_window(tmp_path: Path) -> None:
-    """不再固定只带最近 4 轮：窗口装得下就全带上。"""
+def test_default_carries_only_recent_turns_not_whole_window(tmp_path: Path) -> None:
+    """不按窗口“装得下就全带”：默认只带最近 8 轮，控制每轮 token 费用。"""
     conversations = _conversations(tmp_path)
     for index in range(12):
         conversations.add_message("char-001", "user", f"问题{index}")
@@ -95,17 +95,32 @@ def test_all_recent_history_is_kept_within_default_window(tmp_path: Path) -> Non
     context = asyncio.run(assembler.build("char-001", "当前问题"))
 
     history = [message["content"] for message in context.messages[1:-1]]
-    assert len(history) == 24
-    assert history[0] == "问题0"
+    assert len(history) == 16
+    assert history[0] == "问题4"
     assert history[-2:] == ["问题11", "回答11"]
+    assert "问题0" not in str(context.messages)
     assert context.compressed is False
+
+
+def test_recent_turns_is_configurable_and_zero_disables_history(tmp_path: Path) -> None:
+    conversations = _conversations(tmp_path)
+    for index in range(6):
+        conversations.add_message("char-001", "user", f"问题{index}")
+        conversations.add_message("char-001", "assistant", f"回答{index}")
+    assembler = ContextAssembler(conversations)
+
+    two = asyncio.run(assembler.build("char-001", "现在", recent_turns=2))
+    assert [m["content"] for m in two.messages[1:-1]] == ["问题4", "回答4", "问题5", "回答5"]
+
+    none = asyncio.run(assembler.build("char-001", "现在", recent_turns=0))
+    assert [m["role"] for m in none.messages] == ["system", "user"]
 
 
 def test_no_8000_char_hard_cap(tmp_path: Path) -> None:
     """20k+ 字符的完整历史在 256k 窗口内原样保留，不出现 8000 字符截断。"""
     conversations = _conversations(tmp_path)
     long_text = "这是很重要的旧事，不能因为总长超过八千字符就丢掉。" * 80  # 约 2.2k 字符
-    for index in range(10):
+    for index in range(6):
         conversations.add_message("char-001", "user", f"{index}:{long_text}")
         conversations.add_message("char-001", "assistant", f"回应{index}：{long_text}")
     assembler = ContextAssembler(conversations)
@@ -115,7 +130,7 @@ def test_no_8000_char_hard_cap(tmp_path: Path) -> None:
     full = "\n".join(str(message["content"]) for message in context.messages)
     assert len(full) > 8000
     assert context.compressed is False
-    assert all(f"{index}:{long_text}" in full for index in range(10))
+    assert all(f"{index}:{long_text}" in full for index in range(6))
     assert context.observation["totalTokens"] <= 262144
 
 
@@ -134,7 +149,9 @@ def test_overflow_compresses_older_history_instead_of_dropping(tmp_path: Path) -
         return "用户与助手聊过很多旧话题（摘要）"
 
     assembler = ContextAssembler(conversations, window_tokens=900)
-    context = asyncio.run(assembler.build("char-001", "这一轮问题", summarize=fake_summarize))
+    context = asyncio.run(
+        assembler.build("char-001", "这一轮问题", recent_turns=20, summarize=fake_summarize)
+    )
 
     assert context.compressed is True
     assert "history_older" in context.observation["compressedLayers"]

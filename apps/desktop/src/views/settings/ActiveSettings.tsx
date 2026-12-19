@@ -31,6 +31,10 @@ export default function ActiveSettings({ snapshot }: ActiveSettingsProps) {
             </span>
           </p>
           <p>
+            最近携带对话轮数：
+            <span className="text-slate-200">{snapshot.recent_turns} 轮</span>
+          </p>
+          <p>
             密钥：
             <span className="text-slate-200">
               {snapshot.has_api_key ? "已保存（不显示明文）" : "未设置（按无 key 请求）"}

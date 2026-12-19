@@ -96,24 +96,3 @@ class ConversationStore:
             )
             for row in reversed(rows)
         ]
-
-    def all_messages(self, session_id: str) -> list[MessageRow]:
-        """整段会话按时间正序返回；带多少进入 prompt 由上下文窗口预算决定。"""
-        connection = self._database.connect()
-        try:
-            rows = connection.execute(
-                "SELECT * FROM messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC",
-                (session_id,),
-            ).fetchall()
-        finally:
-            connection.close()
-        return [
-            MessageRow(
-                id=str(row["id"]),
-                session_id=str(row["session_id"]),
-                role=str(row["role"]),
-                content=str(row["content"]),
-                created_at=str(row["created_at"]),
-            )
-            for row in rows
-        ]

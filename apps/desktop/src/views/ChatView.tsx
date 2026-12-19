@@ -76,6 +76,34 @@ function MessageBubble({ message }: { message: ChatMessage }) {
         {message.finishReason === "length" ? (
           <p className="mt-1 text-[11px] text-amber-300">回复被截断（finish_reason=length）</p>
         ) : null}
+        {!isUser && message.toolCalls.length > 0 ? (
+          <details className="mt-2 text-[11px] text-slate-400" open>
+            <summary className="cursor-pointer select-none text-glow-300">
+              工具调用（{message.toolCalls.length}）
+            </summary>
+            <div className="mt-1.5 space-y-1.5">
+              {message.toolCalls.map((call, callIndex) => {
+                const name = typeof call.name === "string" ? call.name : "tool";
+                const args = typeof call.arguments === "string" ? call.arguments : "";
+                const result = typeof call.result === "string" ? call.result : "";
+                return (
+                  <div
+                    key={`${message.id}-tool-${callIndex}`}
+                    className="rounded-lg border border-night-700/70 bg-night-950/60 px-2 py-1.5"
+                  >
+                    <div className="text-glow-300">{name}</div>
+                    <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-slate-500">
+                      参数：{args || "（空）"}
+                    </pre>
+                    <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-slate-300">
+                      结果：{result || "（空）"}
+                    </pre>
+                  </div>
+                );
+              })}
+            </div>
+          </details>
+        ) : null}
       </div>
     </div>
   );

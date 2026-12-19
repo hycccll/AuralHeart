@@ -16,6 +16,7 @@ from memory.retrieval import MemoryRetriever
 from memory.store import MemoryRecord, MemoryStore
 from memory.writeback import MemoryWriteback
 from providers.sse import ModelChunk
+from providers.tools import ToolCallRecord
 from session.chat import ChatRuntime
 from tests import support_chat
 
@@ -75,6 +76,12 @@ def test_tool_definitions_use_wire_names_and_canonical_display() -> None:
     assert display_tool_name("memory_search") == "memory.search"
     assert display_tool_name("unknown_tool") == "unknown_tool"
     assert tool_call_payloads([]) == []
+    long_result = "资料" * 600
+    payload = tool_call_payloads(
+        [ToolCallRecord(name="memory_search", arguments="{}", result=long_result)]
+    )
+    assert payload[0]["name"] == "memory.search"
+    assert payload[0]["result"] == long_result  # chat.done 不再截成 240 字摘要
 
 
 def test_memory_search_only_same_session_and_marks_recalled(tmp_path: Path) -> None:

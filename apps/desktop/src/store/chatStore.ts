@@ -213,7 +213,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
       }
       if (message.status === "streaming") {
         lastStreaming = i;
-        messages[i] = { ...message, status: "done", toolCalls: [...info.toolCalls] };
+        messages[i] = { ...message, status: "done" };
       }
     }
     const hasBubble = messages.some(
@@ -232,6 +232,7 @@ export const useChatStore = create<ChatState>()((set, get) => ({
     } else if (lastStreaming >= 0) {
       messages[lastStreaming] = {
         ...messages[lastStreaming],
+        toolCalls: [...info.toolCalls],
         finishReason: info.finishReason ?? null,
       };
     }

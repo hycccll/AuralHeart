@@ -128,14 +128,18 @@ def display_tool_name(wire_name: str) -> str:
 
 
 def tool_call_payloads(
-    records: Sequence[ToolCallRecord], *, max_result_chars: int = 240
+    records: Sequence[ToolCallRecord], *, max_result_chars: int | None = None
 ) -> list[dict[str, str]]:
-    """chat.done.toolCalls 的摘要结构（规范名、参数原文、截短结果）。"""
+    """chat.done.toolCalls 结构（规范名、参数原文、完整结果；执行器已限 4000 字）。"""
     return [
         {
             "name": display_tool_name(record.name),
             "arguments": record.arguments,
-            "result": _truncate(record.result, max_result_chars),
+            "result": (
+                _truncate(record.result, max_result_chars)
+                if max_result_chars is not None
+                else record.result
+            ),
         }
         for record in records
     ]

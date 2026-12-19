@@ -86,6 +86,7 @@ describe("useChatStore（多条输入 + 多气泡）", () => {
     });
     state = store();
     expect(state.messages[1].status).toBe("done");
+    expect(state.messages[1].toolCalls).toEqual([]);
     expect(state.messages[2]).toMatchObject({
       status: "done",
       finishReason: "stop",

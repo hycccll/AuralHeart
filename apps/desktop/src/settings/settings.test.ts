@@ -62,6 +62,7 @@ describe("默认值", () => {
     expect(DEFAULT_MODEL_SETTINGS.proactive_min_gap_minutes).toBe(120);
     expect(DEFAULT_MODEL_SETTINGS.proactive_quiet_start).toBe("23:00");
     expect(DEFAULT_MODEL_SETTINGS.proactive_quiet_end).toBe("08:00");
+    expect(DEFAULT_MODEL_SETTINGS.debug_enabled).toBe(false);
   });
 });
 
@@ -219,6 +220,7 @@ describe("HTTP 设置仓库", () => {
       proactive_min_gap_minutes: 120,
       proactive_quiet_start: "23:00",
       proactive_quiet_end: "08:00",
+      debug_enabled: false,
     });
     expect("api_key" in body).toBe(false);
   });

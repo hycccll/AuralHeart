@@ -56,6 +56,7 @@ def test_get_settings_defaults_and_never_exposes_api_key(tmp_path: Path) -> None
         "proactive_min_gap_minutes": 120,
         "proactive_quiet_start": "23:00",
         "proactive_quiet_end": "08:00",
+        "debug_enabled": False,
     }
     assert "api_key" not in response.json()
 
@@ -97,6 +98,16 @@ def test_patch_tool_calling_alias_maps_to_tools_enabled(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     assert response.json()["tools_enabled"] is True
+
+
+def test_patch_debug_enabled_persists(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    with _client(service) as client:
+        response = client.patch("/settings", json={"debug_enabled": True})
+
+    assert response.status_code == 200
+    assert response.json()["debug_enabled"] is True
+    assert _service(tmp_path).snapshot().debug_enabled is True
 
 
 def test_patch_empty_api_key_clears_flag(tmp_path: Path) -> None:

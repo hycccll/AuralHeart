@@ -41,6 +41,8 @@ export interface ModelSettings {
   /** 安静时段起止 HH:MM；相同表示不限制 */
   proactive_quiet_start: string;
   proactive_quiet_end: string;
+  /** 调试模式：在内存中记录最近若干轮的上下文/检索/思考，默认关闭 */
+  debug_enabled: boolean;
 }
 
 /** 上下文窗口可选档位；设置页另有自定义。 */
@@ -79,6 +81,7 @@ export interface SettingsPatch {
   proactive_min_gap_minutes?: number;
   proactive_quiet_start?: string;
   proactive_quiet_end?: string;
+  debug_enabled?: boolean;
 }
 
 export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
@@ -93,6 +96,7 @@ export const DEFAULT_MODEL_SETTINGS: ModelSettings = {
   proactive_min_gap_minutes: 120,
   proactive_quiet_start: "23:00",
   proactive_quiet_end: "08:00",
+  debug_enabled: false,
 };
 
 export type SettingsField = keyof ModelSettings;
@@ -275,6 +279,7 @@ export function normalizeSnapshot(raw: unknown): SettingsSnapshot {
       raw.proactive_quiet_end,
       DEFAULT_MODEL_SETTINGS.proactive_quiet_end,
     ),
+    debug_enabled: raw.debug_enabled === true,
   };
 }
 
@@ -298,6 +303,7 @@ export function buildSettingsPatch(settings: ModelSettings, apiKeyInput: string)
       normalizeClock(settings.proactive_quiet_start) ?? settings.proactive_quiet_start.trim(),
     proactive_quiet_end:
       normalizeClock(settings.proactive_quiet_end) ?? settings.proactive_quiet_end.trim(),
+    debug_enabled: settings.debug_enabled,
   };
   const apiKey = apiKeyInput.trim();
   if (apiKey.length > 0) {
@@ -320,6 +326,7 @@ export function settingsFromSnapshot(snapshot: SettingsSnapshot): ModelSettings 
     proactive_min_gap_minutes: snapshot.proactive_min_gap_minutes,
     proactive_quiet_start: snapshot.proactive_quiet_start,
     proactive_quiet_end: snapshot.proactive_quiet_end,
+    debug_enabled: snapshot.debug_enabled,
   };
 }
 

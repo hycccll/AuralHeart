@@ -51,6 +51,12 @@ export default function ActiveSettings({ snapshot }: ActiveSettingsProps) {
               {snapshot.tools_enabled ? "· 工具调用已开启" : "· 工具调用关闭"}
             </span>
           </p>
+          <p>
+            调试模式：
+            <span className="text-slate-200">
+              {snapshot.debug_enabled ? "开启（记录最近 20 轮，可在「调试」页查看）" : "关闭"}
+            </span>
+          </p>
           <p className="text-[10px] text-slate-600">读取自 core GET /settings</p>
         </>
       ) : (

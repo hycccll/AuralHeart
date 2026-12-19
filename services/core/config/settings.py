@@ -42,6 +42,7 @@ SETTING_KEYS: tuple[str, ...] = (
     "proactive_min_gap_minutes",
     "proactive_quiet_start",
     "proactive_quiet_end",
+    "debug_enabled",
 )
 
 #: 上下文窗口（token）可选档位；设置页另允许自定义。
@@ -113,6 +114,7 @@ class SettingsSnapshot:
     proactive_min_gap_minutes: int
     proactive_quiet_start: str
     proactive_quiet_end: str
+    debug_enabled: bool
 
     def to_payload(self) -> dict[str, Any]:
         """转成 HTTP 响应体 / 调试输出用的 dict。"""
@@ -130,6 +132,7 @@ class SettingsSnapshot:
             "proactive_min_gap_minutes": self.proactive_min_gap_minutes,
             "proactive_quiet_start": self.proactive_quiet_start,
             "proactive_quiet_end": self.proactive_quiet_end,
+            "debug_enabled": self.debug_enabled,
         }
 
 
@@ -184,6 +187,7 @@ class SettingsService:
             proactive_quiet_end=_parse_hhmm(
                 raw.get("proactive_quiet_end", ""), DEFAULT_PROACTIVE_QUIET_END
             ),
+            debug_enabled=_parse_bool(raw.get("debug_enabled", "")),
         )
 
     def patch(self, values: Mapping[str, Any]) -> SettingsSnapshot:
@@ -234,7 +238,7 @@ class SettingsService:
         if key in INT_SETTING_BOUNDS:
             minimum, maximum = INT_SETTING_BOUNDS[key]
             return str(_normalize_int_setting(key, value, minimum, maximum))
-        if key in ("tools_enabled", "proactive_enabled"):
+        if key in ("tools_enabled", "proactive_enabled", "debug_enabled"):
             if isinstance(value, bool):
                 return "true" if value else "false"
             if isinstance(value, str) and value.strip().lower() in {

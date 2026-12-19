@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 
 from app import __version__
 from app.cors import add_cors
+from app.debug_api import register_debug_routes
 from app.memory_api import register_memory_routes
 from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler
@@ -38,6 +39,7 @@ from memory.sessions import ConversationStore
 from memory.store import MemoryStore
 from memory.writeback import MemoryWriteback
 from session.chat import ChatRuntime
+from session.debug_trace import DebugTraceStore
 from session.handlers import build_default_registry
 from session.hub import ConnectionHub
 from session.proactive import ProactiveService
@@ -125,10 +127,15 @@ def create_app(
             conversations=conversations,
             assembler=ContextAssembler(conversations),
             person_store=PersonStore(database),
+            debug=DebugTraceStore(),
         )
+    debug_store = runtime.debug or DebugTraceStore()
+    runtime.debug = debug_store
     app.state.chat_runtime = runtime
+    app.state.debug_store = debug_store
     app.state.memory_store = memory_store
     register_memory_routes(app, memory_store)
+    register_debug_routes(app, runtime.settings, debug_store)
 
     hub = ConnectionHub()
     endpoint = WebSocketEndpoint(ws_registry, ws_config, runtime, hub=hub)

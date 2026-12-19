@@ -15,6 +15,7 @@ const EMPTY = {
   proactive_min_gap_minutes: 120,
   proactive_quiet_start: "23:00",
   proactive_quiet_end: "08:00",
+  debug_enabled: false,
 };
 
 describe("settingsChatState", () => {

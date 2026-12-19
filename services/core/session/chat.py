@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Callable, Sequence
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler, ContextOverflowError
@@ -58,6 +58,7 @@ from providers.errors import ModelError
 from providers.provider import ModelConfig, ModelProvider
 from providers.sse import ModelChunk
 from session.bubbles import BubbleSplitter
+from session.debug_trace import DebugTraceStore
 from session.protocol_io import new_message_id
 
 if TYPE_CHECKING:
@@ -109,6 +110,7 @@ class ChatRuntime:
         conversations: ConversationStore | None = None,
         assembler: ContextAssembler | None = None,
         person_store: PersonStore | None = None,
+        debug: DebugTraceStore | None = None,
     ) -> None:
         self.settings = settings
         self._provider_factory = provider_factory
@@ -121,6 +123,8 @@ class ChatRuntime:
         self.assembler = assembler
         #: M5-1 最小 PersonModel（trust/attachment）；None 时不更新状态、不发 emotion.update。
         self.person_store = person_store
+        #: 调试模式内存追踪；只有 settings.debug_enabled 为真时回合才写入。
+        self.debug = debug
 
     def create_provider(self) -> StreamingProvider:
         """按当前设置创建 provider（设置缺失抛 ``SettingsError``）。"""
@@ -170,7 +174,10 @@ async def stream_turn(
     splitter = BubbleSplitter()
     finish_reason: str | None = None
     reasoning_chars = 0
+    reasoning_parts: list[str] = []
     visible_chars = 0
+    debug_enabled = False
+    debug_trace: dict[str, Any] | None = None
     bubbles: list[tuple[str, str]] = []
     current_id: str | None = None
     current_parts: list[str] = []
@@ -205,9 +212,30 @@ async def stream_turn(
 
     try:
         provider = runtime.create_provider()
-        messages, observation = await _build_messages(
+        current_settings = runtime.settings.snapshot()
+        debug_enabled = runtime.debug is not None and current_settings.debug_enabled
+        messages, observation, candidates = await _build_messages(
             session, user_texts, runtime, provider, turn.turn_id, proactive
         )
+        if debug_enabled:
+            debug_trace = {
+                "turnId": turn.turn_id,
+                "sessionId": session.character_id or "",
+                "createdAt": utc_now_iso(),
+                "userTexts": list(user_texts),
+                "proactive": proactive,
+                "intent": classify_intent("\n".join(user_texts)).intent,
+                "model": current_settings.model,
+                "context": [
+                    {
+                        "role": str(message.get("role", "")),
+                        "content": str(message.get("content", "")),
+                    }
+                    for message in messages
+                ],
+                "contextObservation": observation,
+                "retrieval": [_candidate_trace(candidate) for candidate in candidates],
+            }
         logger.info(
             "context turnId=%s window=%s total=%s compressed=%s layers=%s",
             turn.turn_id,
@@ -220,8 +248,10 @@ async def stream_turn(
             if chunk.finish_reason:
                 finish_reason = chunk.finish_reason
             if chunk.reasoning:
-                # reasoning 不进正文；P0 丢弃，只记录长度（不记内容）。
+                # reasoning 不进正文；仅在 debug 模式保留原文供调试页查看。
                 reasoning_chars += len(chunk.reasoning)
+                if debug_enabled:
+                    reasoning_parts.append(chunk.reasoning)
             if not chunk.text:
                 continue
             visible = parser.push(chunk.text)
@@ -236,6 +266,16 @@ async def stream_turn(
         if feeling is not None:
             logger.debug("本轮 feeling emotion=%s", feeling.emotion)
             await _publish_emotion(session, turn, feeling, runtime)
+        if debug_enabled and runtime.debug is not None and debug_trace is not None:
+            debug_trace.update(
+                {
+                    "reasoning": "".join(reasoning_parts),
+                    "bubbles": [text for _message_id, text in bubbles],
+                    "feeling": feeling.model_dump() if feeling is not None else None,
+                    "finishReason": finish_reason,
+                }
+            )
+            runtime.debug.record(debug_trace)
         message_ids = [message_id for message_id, _text in bubbles]
         reply_message_id = message_ids[-1] if message_ids else new_message_id()
         await session.send(
@@ -285,7 +325,7 @@ async def _build_messages(
     provider: StreamingProvider,
     turn_id: str,
     proactive: bool = False,
-) -> tuple[list[dict[str, object]], dict[str, object] | None]:
+) -> tuple[list[dict[str, object]], dict[str, object] | None, list[Candidate]]:
     """装配本轮 prompt（L1 人设 + L3 记忆 + L4 历史 + L5 当轮）。
 
     有 ``ContextAssembler`` 时走它：窗口与最近轮数取设置里的
@@ -312,7 +352,7 @@ async def _build_messages(
             assembled_messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
         if runtime.person_store is not None:
             assembled_messages.append({"role": "system", "content": FEELING_FORMAT_REMINDER})
-        return assembled_messages, assembled.observation
+        return assembled_messages, assembled.observation, candidates
     messages: list[dict[str, object]] = [{"role": "user", "content": text} for text in user_texts]
     if candidates:
         messages.insert(
@@ -323,7 +363,19 @@ async def _build_messages(
         messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
     if runtime.person_store is not None:
         messages.append({"role": "system", "content": FEELING_FORMAT_REMINDER})
-    return messages, None
+    return messages, None, candidates
+
+
+def _candidate_trace(candidate: Candidate) -> dict[str, object]:
+    return {
+        "id": candidate.id,
+        "content": candidate.content,
+        "type": candidate.type,
+        "sourceTag": candidate.source_tag,
+        "createdAt": candidate.created_at,
+        "importance": candidate.importance,
+        "score": round(candidate.score, 6),
+    }
 
 
 def _retrieve_candidates(

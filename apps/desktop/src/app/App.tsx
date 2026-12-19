@@ -2,17 +2,19 @@ import { useEffect, useState } from "react";
 
 import { connectChat } from "../chat/chatRuntime";
 import ChatView from "../views/ChatView";
+import DebugView from "../views/DebugView";
 import HomeView from "../views/HomeView";
 import MemoryView from "../views/MemoryView";
 import SettingsView from "../views/SettingsView";
 
-type View = "chat" | "memories" | "settings" | "status";
+type View = "chat" | "memories" | "settings" | "status" | "debug";
 
 const NAV: { id: View; label: string }[] = [
   { id: "chat", label: "聊天" },
   { id: "memories", label: "记忆" },
   { id: "settings", label: "设置" },
   { id: "status", label: "运行状态" },
+  { id: "debug", label: "调试" },
 ];
 
 /** 应用装配入口：聊天 / 记忆 / 设置 / 运行状态；WS 连接在应用级建立。 */
@@ -56,6 +58,8 @@ export default function App() {
           <MemoryView />
         ) : view === "settings" ? (
           <SettingsView />
+        ) : view === "debug" ? (
+          <DebugView />
         ) : (
           <div className="h-full overflow-y-auto">
             <HomeView />

@@ -1,7 +1,7 @@
 {
   "id": "chengyin",
   "name": "澄音",
-  "source": "See-through (single-image layer decomposition) + manual shoes/hairclip patches",
+  "source": "See-through (single-image layer decomposition) + manual shoes/hairclip patches + ribbon split (above topwear) + belt/buckle overlay from the original design",
   "canvas": {
     "width": 1280,
     "height": 1280
@@ -100,6 +100,14 @@
     {
       "id": "hairclip",
       "file": "layers/22_hairclip.png"
+    },
+    {
+      "id": "ribbon",
+      "file": "layers/23_ribbon.png"
+    },
+    {
+      "id": "belt_buckle",
+      "file": "layers/24_belt_buckle.png"
     }
   ]
 }

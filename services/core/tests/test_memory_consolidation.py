@@ -284,7 +284,7 @@ def test_successful_chat_turn_notifies_consolidation(tmp_path: Path) -> None:
         summaries=summaries,
     )
     app = create_app(
-        config=ServerConfig(chunk_delay_s=0.0),
+        config=ServerConfig(chunk_delay_s=0.0, bubble_delay_s=0.0),
         chat_runtime=runtime,
         memory_store=store,
         summary_store=summaries,

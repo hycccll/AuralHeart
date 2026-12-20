@@ -7,10 +7,12 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from session.ws import ServerConfig
 from tests.support_ws import (
     drain_chat,
     expect_error,
@@ -96,3 +98,29 @@ def test_chat_cancel_unknown_turn_returns_not_found() -> None:
         payload = expect_error(ws, "trace-missing-turn", "not_found")
 
     assert "turn-missing" in payload["message"]
+
+
+def test_multiple_bubbles_are_paced_by_bubble_delay(tmp_path: Path) -> None:
+    app = make_app(
+        tmp_path,
+        config=ServerConfig(chunk_delay_s=0.0, bubble_delay_s=0.15),
+    )
+    with TestClient(app) as client, client.websocket_connect("/ws") as ws:
+        open_session(ws)
+        start_chat(ws, "第一句。第二句。", trace_id="trace-paced")
+        first_seen: dict[str, float] = {}
+        while True:
+            message = ws.receive_json()
+            if message["type"] == "chat.delta":
+                payload = message["payload"]
+                first_seen.setdefault(payload["messageId"], time.monotonic())
+            elif message["type"] == "chat.done":
+                done = message["payload"]
+                break
+            else:
+                assert message["type"] == "chat.accepted", message
+
+    assert len(first_seen) == 2
+    assert len(done["messageIds"]) == 2
+    first, second = sorted(first_seen.values())
+    assert second - first >= 0.12

@@ -107,7 +107,11 @@ def runtime(
 
 
 def app_for(runtime_: ChatRuntime) -> TestClient:
-    return TestClient(create_app(config=ServerConfig(chunk_delay_s=0.0), chat_runtime=runtime_))
+    return TestClient(
+        create_app(
+            config=ServerConfig(chunk_delay_s=0.0, bubble_delay_s=0.0), chat_runtime=runtime_
+        )
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -79,14 +79,18 @@ def make_app(
 ) -> FastAPI:
     """带回显聊天运行时的 App（聊天链路用例用）。"""
     return create_app(
-        config=config if config is not None else ServerConfig(chunk_delay_s=0.0),
+        config=config
+        if config is not None
+        else ServerConfig(chunk_delay_s=0.0, bubble_delay_s=0.0),
         chat_runtime=echo_runtime(tmp_path, chunk_delay=chat_chunk_delay),
     )
 
 
 def plain_app(config: ServerConfig | None = None) -> FastAPI:
     """不挂聊天运行时的 App（只测握手/分发/心跳等非聊天路径）。"""
-    return create_app(config=config if config is not None else ServerConfig(chunk_delay_s=0.0))
+    return create_app(
+        config=config if config is not None else ServerConfig(chunk_delay_s=0.0, bubble_delay_s=0.0)
+    )
 
 
 def open_session(ws: Any, trace_id: str = "trace-open") -> None:

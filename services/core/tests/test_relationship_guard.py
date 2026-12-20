@@ -98,7 +98,7 @@ def _run_turn(tmp_path: Path, *, make_friend: bool) -> list[dict[str, object]]:
         summaries=summaries,
     )
     app = create_app(
-        config=ServerConfig(chunk_delay_s=0.0),
+        config=ServerConfig(chunk_delay_s=0.0, bubble_delay_s=0.0),
         chat_runtime=runtime,
         memory_store=store,
         summary_store=summaries,

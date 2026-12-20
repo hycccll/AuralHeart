@@ -56,6 +56,8 @@ class ServerConfig:
     heartbeat_timeout_s: float = 60.0
     #: chat.send 桩流每片之间的间隔；测试可设 0，取消用例可加大。
     chunk_delay_s: float = 0.05
+    #: 多条气泡之间的人工停顿（秒）：前一条显示完，等这么久再开下一条；首个气泡不等。
+    bubble_delay_s: float = 0.6
     #: 单帧上限（字符/字节数），防止一次性读入超大 payload。
     max_message_chars: int = 1_000_000
     #: 静默超时的 WS close code（1001 = going away，客户端可重连）。
@@ -68,6 +70,8 @@ class ServerConfig:
             raise ValueError("heartbeat_timeout_s 必须大于 heartbeat_interval_s")
         if self.chunk_delay_s < 0:
             raise ValueError("chunk_delay_s 不能为负数")
+        if self.bubble_delay_s < 0:
+            raise ValueError("bubble_delay_s 不能为负数")
         if self.max_message_chars <= 0:
             raise ValueError("max_message_chars 必须大于 0")
 

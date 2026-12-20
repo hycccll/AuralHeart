@@ -142,6 +142,8 @@ class ChatRuntime:
         self.summaries = summaries
         #: 摘要自动触发服务（main 装配时挂上；None 表示纯手动/测试）。
         self.consolidation: MemoryConsolidationService | None = None
+        #: 多气泡之间的显示停顿（秒）；由 create_app 从 ServerConfig 写入，首个气泡不等。
+        self.bubble_delay_s = 0.0
 
     def create_provider(self) -> StreamingProvider:
         """按当前设置创建 provider（设置缺失抛 ``SettingsError``）。"""
@@ -222,6 +224,8 @@ async def stream_turn(
                 text = text.lstrip("\r\n \t")
                 if not text:
                     continue
+                if bubbles and runtime.bubble_delay_s > 0:
+                    await asyncio.sleep(runtime.bubble_delay_s)
                 current_id = new_message_id()
                 current_parts = []
             current_parts.append(text)

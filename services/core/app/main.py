@@ -145,6 +145,7 @@ def create_app(
         )
     debug_store = runtime.debug if runtime.debug is not None else DebugTraceStore()
     runtime.debug = debug_store
+    runtime.bubble_delay_s = ws_config.bubble_delay_s
     if summary_store is None:
         summary_store = MemorySummaryStore(memory_store.database, memory_store)
     runtime.summaries = summary_store

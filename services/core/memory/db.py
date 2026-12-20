@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS memory_summaries (
     model         TEXT NOT NULL,
     trigger       TEXT NOT NULL DEFAULT 'manual',
     created_at    TEXT NOT NULL,
+    evidence_hash TEXT NOT NULL DEFAULT '',
     UNIQUE(session_id, version)
 );
 
@@ -208,6 +209,13 @@ class Database:
         for name, ddl in _PERSON_COLUMN_MIGRATIONS.items():
             if name not in person_columns:
                 connection.execute(f"ALTER TABLE person_state ADD COLUMN {name} {ddl}")
+        summary_columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(memory_summaries)")
+        }
+        if "evidence_hash" not in summary_columns:
+            connection.execute(
+                "ALTER TABLE memory_summaries ADD COLUMN evidence_hash TEXT NOT NULL DEFAULT ''"
+            )
         connection.commit()
         return connection
 

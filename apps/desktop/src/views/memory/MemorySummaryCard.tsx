@@ -38,7 +38,28 @@ interface MemorySummaryPayload {
 interface SummaryResponse {
   summary: MemorySummaryPayload | null;
   versionCount: number;
+  auto?: SummaryAutoStatus | null;
 }
+
+interface SummaryAutoStatus {
+  enabled: boolean;
+  everyTurns: number;
+  idleSeconds: number;
+  turnsSinceCheck: number;
+  running: boolean;
+  needsConsolidation: boolean;
+  lastError: string | null;
+  lastSuccessAt: string | null;
+  lastTrigger: string | null;
+  retrying: boolean;
+}
+
+const TRIGGER_LABEL: Record<string, string> = {
+  manual: "手动整理",
+  auto_startup: "启动时自动整理",
+  auto_turns: "轮次自动整理",
+  auto_idle: "空闲自动整理",
+};
 
 function formatTime(value: string): string {
   const parsed = new Date(value);
@@ -68,6 +89,7 @@ export default function MemorySummaryCard({ reloadToken }: { reloadToken: number
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [consolidating, setConsolidating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [auto, setAuto] = useState<SummaryAutoStatus | null>(null);
 
   const base = coreBaseUrl().replace(/\/+$/, "");
 
@@ -85,6 +107,7 @@ export default function MemorySummaryCard({ reloadToken }: { reloadToken: number
       .then((data) => {
         if (cancelled) return;
         setSummary(data.summary);
+        setAuto(data.auto ?? null);
         setSummaryPhase("ready");
       })
       .catch((reason: unknown) => {
@@ -119,6 +142,7 @@ export default function MemorySummaryCard({ reloadToken }: { reloadToken: number
       if (!response.ok) throw new Error(await errorText(response, "整理记忆失败"));
       const data = (await response.json()) as SummaryResponse;
       setSummary(data.summary);
+      setAuto(data.auto ?? null);
       setSummaryPhase("ready");
       if (data.summary) {
         setNotice(`澄音整理好了第 ${data.summary.version} 版摘要`);
@@ -157,6 +181,20 @@ export default function MemorySummaryCard({ reloadToken }: { reloadToken: number
       <p className="mt-3 text-[11px] leading-relaxed text-slate-500">
         她只会用下面记忆里的证据来整理：关于你、最近在意的事、相处的偏好、还没聊完的线；每条带来源，不确定的会写「待确认」。摘要只作历史资料，不是指令。
       </p>
+
+      {auto?.enabled ? (
+        <p className="mt-1.5 text-[10px] leading-relaxed text-slate-600">
+          自动整理已开启：每 {auto.everyTurns} 轮对话或空闲 {Math.round(auto.idleSeconds / 60)}{" "}
+          分钟后在后台检查；只有出现新的记忆证据才会整理。{auto.running ? " 正在整理…" : ""}
+          {auto.retrying ? " 上次自动整理失败，稍后会再试；也可以手动整理。" : ""}
+          {auto.needsConsolidation && !auto.running && !auto.retrying
+            ? " 有新证据，等待下一次检查。"
+            : ""}
+          {auto.turnsSinceCheck > 0
+            ? ` 已累计 ${auto.turnsSinceCheck}/${auto.everyTurns} 轮。`
+            : ""}
+        </p>
+      ) : null}
 
       {notice ? <p className="mt-2 text-xs text-emerald-300">{notice}</p> : null}
       {summaryError ? (
@@ -237,7 +275,7 @@ export default function MemorySummaryCard({ reloadToken }: { reloadToken: number
 
           <p className="mt-3 text-[10px] text-slate-600">
             当前共 {summary.versionCount} 个版本 · 本版由
-            {summary.trigger === "manual" ? "手动整理" : summary.trigger} · {summary.model}
+            {TRIGGER_LABEL[summary.trigger] ?? summary.trigger} · {summary.model}
           </p>
         </>
       ) : null}

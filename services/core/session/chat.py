@@ -37,6 +37,7 @@ from emotion.feeling import FeelingsParser
 from emotion.person import PersonStore, emotion_state_fields
 from intent.classifier import classify_intent
 from intent.quota import DEFAULT_QUOTA
+from memory.consolidation import MemoryConsolidationService
 from memory.db import utc_now_iso
 from memory.extract import extract_memory_candidates
 from memory.reconstruct import maybe_reconstruct_candidate, reconstruction_needed
@@ -139,6 +140,8 @@ class ChatRuntime:
         self.tools = tools
         #: 第三层「相处摘要」；None 时不注入。
         self.summaries = summaries
+        #: 摘要自动触发服务（main 装配时挂上；None 表示纯手动/测试）。
+        self.consolidation: MemoryConsolidationService | None = None
 
     def create_provider(self) -> StreamingProvider:
         """按当前设置创建 provider（设置缺失抛 ``SettingsError``）。"""
@@ -380,6 +383,8 @@ async def stream_turn(
         _record_assistant_bubbles(session, turn.turn_id, bubbles, runtime, proactive=proactive)
         for text in user_texts:
             _submit_turn_memory(session, text, runtime)
+        if not proactive and session.character_id and runtime.consolidation is not None:
+            runtime.consolidation.notify_turn(session.character_id)
     except SettingsError as exc:
         await _send_error(session, turn, ErrorCode.INVALID_SETTINGS, str(exc), retryable=False)
     except ContextOverflowError as exc:

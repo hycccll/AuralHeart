@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -63,6 +64,8 @@ class MemorySummary:
     created_at: str
     model: str
     trigger: str
+    #: 生成这份摘要时读取的 evidence 指纹；用于自动检查“是否有新证据”。
+    evidence_hash: str = ""
 
     def source_ids(self) -> tuple[str, ...]:
         return tuple(
@@ -201,6 +204,7 @@ class MemorySummaryStore:
         *,
         model: str,
         trigger: str = "manual",
+        evidence_hash: str = "",
     ) -> MemorySummary:
         """追加一个新版本；失败不会修改已有版本。"""
         created_at = utc_now_iso()
@@ -225,8 +229,8 @@ class MemorySummaryStore:
                 cursor = connection.execute(
                     "INSERT INTO memory_summaries"
                     "(session_id, version, sections_json, sources_json, model, "
-                    "trigger, created_at) "
-                    "VALUES(?, ?, ?, ?, ?, ?, ?)",
+                    "trigger, created_at, evidence_hash) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         session_id,
                         version,
@@ -235,6 +239,7 @@ class MemorySummaryStore:
                         model,
                         trigger,
                         created_at,
+                        evidence_hash,
                     ),
                 )
                 summary_id = int(cursor.lastrowid or 0)
@@ -248,6 +253,7 @@ class MemorySummaryStore:
             created_at=created_at,
             model=model,
             trigger=trigger,
+            evidence_hash=evidence_hash,
         )
 
     def _existing_ids(self, session_id: str) -> set[str] | None:
@@ -280,6 +286,7 @@ def _row_to_summary(row: sqlite3.Row) -> MemorySummary:
         created_at=str(row["created_at"]),
         model=str(row["model"]),
         trigger=str(row["trigger"]),
+        evidence_hash=str(row["evidence_hash"]),
     )
 
 
@@ -317,6 +324,23 @@ _CONSOLIDATION_SYSTEM_PROMPT = (
 def _clip(text: str, limit: int) -> str:
     value = " ".join(text.split())
     return value if len(value) <= limit else value[: limit - 1] + "…"
+
+
+def evidence_fingerprint(records: Sequence[MemoryRecord]) -> str:
+    """证据集合指纹：id/content/type/created_at/importance 任一变化都会变。"""
+    digest = hashlib.sha256()
+    for record in sorted(records, key=lambda item: item.id):
+        for field in (
+            record.id,
+            record.content,
+            record.type,
+            record.created_at,
+            str(record.importance),
+        ):
+            digest.update(field.encode("utf-8"))
+            digest.update(b"\x00")
+        digest.update(b"\x01")
+    return digest.hexdigest()
 
 
 def _local_date(created_at: str) -> str:
@@ -459,7 +483,13 @@ async def generate_memory_summary(
     if not raw:
         raise SummaryEmptyError("模型没有返回整理结果，旧摘要已保留")
     sections = parse_summary_response(raw, {record.id for record in records})
-    return summaries.add(session_id, sections, model=model, trigger=trigger)
+    return summaries.add(
+        session_id,
+        sections,
+        model=model,
+        trigger=trigger,
+        evidence_hash=evidence_fingerprint(records),
+    )
 
 
 def sections_to_json(sections: Mapping[str, Sequence[SummaryItem]]) -> str:
@@ -476,6 +506,7 @@ __all__ = [
     "SummaryError",
     "SummaryItem",
     "build_consolidation_messages",
+    "evidence_fingerprint",
     "filter_sections",
     "generate_memory_summary",
     "parse_summary_response",

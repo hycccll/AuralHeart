@@ -16,6 +16,7 @@ from fastapi import FastAPI, Query
 from fastapi.responses import JSONResponse
 
 from config.settings import SettingsError
+from memory.consolidation import MemoryConsolidationService
 from memory.store import MemoryRecord, MemoryStore
 from memory.summary import (
     SECTION_LABELS,
@@ -87,14 +88,44 @@ def _summary_payload(
     }
 
 
-def _summary_state(summaries: MemorySummaryStore, store: MemoryStore, session_id: str) -> Any:
+def _summary_state(
+    summaries: MemorySummaryStore,
+    store: MemoryStore,
+    session_id: str,
+    consolidation: MemoryConsolidationService | None = None,
+) -> Any:
     try:
         summary = summaries.latest(session_id)
         version_count = summaries.version_count(session_id)
         payload = _summary_payload(summary, store, version_count) if summary is not None else None
+        result: dict[str, Any] = {"summary": payload, "versionCount": version_count}
+        if consolidation is not None:
+            result["auto"] = consolidation.status(session_id)
     except (sqlite3.Error, OSError, ValueError):
         return _storage_error()
-    return {"summary": payload, "versionCount": version_count}
+    return result
+
+
+def _summary_error_response(exc: Exception) -> JSONResponse:
+    if isinstance(exc, SummaryEmptyError):
+        return JSONResponse(status_code=422, content={"code": "summary_empty", "message": str(exc)})
+    if isinstance(exc, SummaryError):
+        return JSONResponse(
+            status_code=422, content={"code": "summary_invalid", "message": str(exc)}
+        )
+    if isinstance(exc, SettingsError):
+        return JSONResponse(
+            status_code=422, content={"code": "invalid_settings", "message": str(exc)}
+        )
+    if isinstance(exc, ModelError):
+        return JSONResponse(
+            status_code=502, content={"code": "model_unavailable", "message": str(exc)}
+        )
+    if isinstance(exc, (sqlite3.Error, OSError)):
+        return _storage_error()
+    return JSONResponse(
+        status_code=500, content={"code": "summary_failed", "message": "整理记忆失败，请稍后重试"}
+    )
 
 
 class SummaryRuntime(Protocol):
@@ -111,6 +142,7 @@ def register_memory_routes(
     *,
     summaries: MemorySummaryStore | None = None,
     runtime: SummaryRuntime | None = None,
+    consolidation: MemoryConsolidationService | None = None,
 ) -> None:
     summary_store = summaries or MemorySummaryStore(store.database, store)
     consolidate_lock = asyncio.Lock()
@@ -157,7 +189,7 @@ def register_memory_routes(
     def get_memory_summary(
         session_id: str = Query(default="lingxin", min_length=1),
     ) -> Any:
-        return _summary_state(summary_store, store, session_id)
+        return _summary_state(summary_store, store, session_id, consolidation)
 
     @app.post("/memory/summary/consolidate")
     async def consolidate_memory_summary(payload: dict[str, Any] | None = None) -> Any:
@@ -170,7 +202,7 @@ def register_memory_routes(
                     content={"code": "invalid_session", "message": "session_id 不合法"},
                 )
             session_id = raw_session.strip()
-        if runtime is None:
+        if runtime is None and consolidation is None:
             return JSONResponse(
                 status_code=503,
                 content={
@@ -178,6 +210,13 @@ def register_memory_routes(
                     "message": "聊天运行时未就绪，暂时不能整理记忆",
                 },
             )
+        if consolidation is not None:
+            try:
+                await consolidation.consolidate_now(session_id, trigger="manual")
+            except Exception as exc:
+                return _summary_error_response(exc)
+            return _summary_state(summary_store, store, session_id, consolidation)
+        assert runtime is not None
         if consolidate_lock.locked():
             return JSONResponse(
                 status_code=409,

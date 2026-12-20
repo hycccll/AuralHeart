@@ -36,6 +36,7 @@ from app.weather_api import register_weather_routes
 from config.settings import SettingsError, SettingsService
 from context.assembler import ContextAssembler
 from emotion.person import PersonStore
+from memory.consolidation import MemoryConsolidationService
 from memory.db import Database, default_db_path
 from memory.retrieval import MemoryRetriever
 from memory.semantic import ChromaSemanticIndex
@@ -75,9 +76,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     proactive = getattr(app.state, "proactive_service", None)
     if proactive is not None:
         await proactive.start()
+    consolidation = getattr(app.state, "memory_consolidation", None)
+    if consolidation is not None:
+        consolidation.start()
     try:
         yield
     finally:
+        if consolidation is not None:
+            await consolidation.aclose()
         if proactive is not None:
             await proactive.stop()
         # T4-7：退出前把写回队列里已入队的记忆写完，避免丢数据。
@@ -95,6 +101,7 @@ def create_app(
     chat_runtime: ChatRuntime | None = None,
     memory_store: MemoryStore | None = None,
     summary_store: MemorySummaryStore | None = None,
+    enable_auto_consolidation: bool | None = None,
 ) -> FastAPI:
     """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表/设置/聊天运行时）。"""
     app = FastAPI(title="聆心 Core", version=__version__, lifespan=lifespan)
@@ -141,11 +148,29 @@ def create_app(
     if summary_store is None:
         summary_store = MemorySummaryStore(memory_store.database, memory_store)
     runtime.summaries = summary_store
+    if enable_auto_consolidation is None:
+        # 生产 create_app() 默认开启；测试注入 runtime 时默认不启动后台任务。
+        enable_auto_consolidation = chat_runtime is None
+    consolidation: MemoryConsolidationService | None = None
+    if enable_auto_consolidation:
+        consolidation = MemoryConsolidationService(
+            runtime=runtime,
+            memories=memory_store,
+            summaries=summary_store,
+        )
+    runtime.consolidation = consolidation
+    app.state.memory_consolidation = consolidation
     app.state.chat_runtime = runtime
     app.state.debug_store = debug_store
     app.state.memory_store = memory_store
     app.state.memory_summary_store = summary_store
-    register_memory_routes(app, memory_store, summaries=summary_store, runtime=runtime)
+    register_memory_routes(
+        app,
+        memory_store,
+        summaries=summary_store,
+        runtime=runtime,
+        consolidation=consolidation,
+    )
     register_history_routes(app, runtime.conversations)
     register_character_routes(app, runtime.person_store)
     register_weather_routes(app)

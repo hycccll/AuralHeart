@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { connectChat } from "../chat/chatRuntime";
 import { loadInitialHistory } from "../chat/history";
+import CharacterStage from "../components/CharacterStage";
 import CharacterStatusRail from "../components/CharacterStatusRail";
 import WeatherLayer from "../components/WeatherLayer";
 import { useWeatherStore } from "../store/weatherStore";
@@ -143,6 +144,7 @@ export default function App() {
           />
         ))}
         <div className="stage-shade absolute inset-0" />
+        {isChat ? <CharacterStage /> : null}
         <WeatherLayer condition={weather?.condition ?? null} />
       </div>
 

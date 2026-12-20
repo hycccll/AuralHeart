@@ -1,0 +1,105 @@
+{
+  "id": "chengyin",
+  "name": "澄音",
+  "source": "See-through (single-image layer decomposition) + manual shoes/hairclip patches",
+  "canvas": {
+    "width": 1280,
+    "height": 1280
+  },
+  "base": "base.webp",
+  "baseCrop": [337, 38, 893, 1268],
+  "layers": [
+    {
+      "id": "back_hair",
+      "file": "layers/00_back_hair.png"
+    },
+    {
+      "id": "legwear",
+      "file": "layers/01_legwear.png"
+    },
+    {
+      "id": "shoes",
+      "file": "layers/02_shoes.png"
+    },
+    {
+      "id": "handwear_r",
+      "file": "layers/03_handwear_r.png"
+    },
+    {
+      "id": "handwear_l",
+      "file": "layers/04_handwear_l.png"
+    },
+    {
+      "id": "neck",
+      "file": "layers/05_neck.png"
+    },
+    {
+      "id": "bottomwear",
+      "file": "layers/06_bottomwear.png"
+    },
+    {
+      "id": "topwear",
+      "file": "layers/07_topwear.png"
+    },
+    {
+      "id": "ears_r",
+      "file": "layers/08_ears_r.png"
+    },
+    {
+      "id": "face",
+      "file": "layers/09_face.png"
+    },
+    {
+      "id": "nose",
+      "file": "layers/10_nose.png"
+    },
+    {
+      "id": "ears_l",
+      "file": "layers/11_ears_l.png"
+    },
+    {
+      "id": "mouth",
+      "file": "layers/12_mouth.png"
+    },
+    {
+      "id": "eyebrow_r",
+      "file": "layers/13_eyebrow_r.png"
+    },
+    {
+      "id": "eyebrow_l",
+      "file": "layers/14_eyebrow_l.png"
+    },
+    {
+      "id": "eyewhite_r",
+      "file": "layers/15_eyewhite_r.png"
+    },
+    {
+      "id": "eyewhite_l",
+      "file": "layers/16_eyewhite_l.png"
+    },
+    {
+      "id": "irides_l",
+      "file": "layers/17_irides_l.png"
+    },
+    {
+      "id": "eyelash_l",
+      "file": "layers/18_eyelash_l.png"
+    },
+    {
+      "id": "irides_r",
+      "file": "layers/19_irides_r.png"
+    },
+    {
+      "id": "eyelash_r",
+      "file": "layers/20_eyelash_r.png"
+    },
+    {
+      "id": "front_hair",
+      "file": "layers/21_front_hair.png"
+    },
+    {
+      "id": "hairclip",
+      "file": "layers/22_hairclip.png"
+    }
+  ]
+}

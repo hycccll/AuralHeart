@@ -41,7 +41,7 @@ from memory.consolidation import MemoryConsolidationService
 from memory.db import utc_now_iso
 from memory.extract import extract_memory_candidates
 from memory.reconstruct import maybe_reconstruct_candidate, reconstruction_needed
-from memory.retrieval import Candidate, MemoryRetriever
+from memory.retrieval_contract import Candidate, MemoryRetrieverLike, mark_injected
 from memory.sessions import ConversationStore
 from memory.store import MemoryRecord, new_memory_id
 from memory.summary import MemorySummaryStore
@@ -115,7 +115,7 @@ class ChatRuntime:
         *,
         provider_factory: ProviderFactory | None = None,
         writeback: MemoryWriteback | None = None,
-        retriever: MemoryRetriever | None = None,
+        retriever: MemoryRetrieverLike | None = None,
         conversations: ConversationStore | None = None,
         assembler: ContextAssembler | None = None,
         person_store: PersonStore | None = None,
@@ -507,9 +507,11 @@ def _retrieve_candidates(
         logger.debug("intent=%s 不需要检索，跳过 L3", classification.intent)
         return []
     try:
-        hits = retriever.retrieve(user_text, session_id, intent=classification.intent, k=quota)
-        if hits and hasattr(retriever, "mark_injected"):
-            retriever.mark_injected([candidate.id for candidate in hits])
+        hits = list(
+            retriever.retrieve(user_text, session_id, intent=classification.intent, k=quota)
+        )
+        if hits:
+            mark_injected(retriever, [candidate.id for candidate in hits])
         return hits
     except Exception:
         logger.exception("记忆检索失败，跳过 L3 注入（不影响回复）")

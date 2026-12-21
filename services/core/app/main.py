@@ -39,6 +39,7 @@ from emotion.person import PersonStore
 from memory.consolidation import MemoryConsolidationService
 from memory.db import Database, default_db_path
 from memory.retrieval import MemoryRetriever
+from memory.retrieval_contract import MemoryRetrieverLike
 from memory.semantic import ChromaSemanticIndex
 from memory.sessions import ConversationStore
 from memory.store import MemoryStore
@@ -101,6 +102,7 @@ def create_app(
     chat_runtime: ChatRuntime | None = None,
     memory_store: MemoryStore | None = None,
     summary_store: MemorySummaryStore | None = None,
+    retriever: MemoryRetrieverLike | None = None,
     enable_auto_consolidation: bool | None = None,
 ) -> FastAPI:
     """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表/设置/聊天运行时）。"""
@@ -134,7 +136,9 @@ def create_app(
         runtime = ChatRuntime(
             settings,
             writeback=MemoryWriteback(store),
-            retriever=MemoryRetriever(
+            retriever=retriever
+            if retriever is not None
+            else MemoryRetriever(
                 store, semantic=ChromaSemanticIndex(default_db_path().parent / "chroma")
             ),
             conversations=conversations,
@@ -143,6 +147,9 @@ def create_app(
             debug=DebugTraceStore(),
             tools=MemoryToolbox(store),
         )
+    # 可替换的记忆后端：传入 retriever 时，即使注入了 chat_runtime 也使用它（新记忆系统入口）。
+    if retriever is not None:
+        runtime.retriever = retriever
     debug_store = runtime.debug if runtime.debug is not None else DebugTraceStore()
     runtime.debug = debug_store
     runtime.bubble_delay_s = ws_config.bubble_delay_s
@@ -162,6 +169,7 @@ def create_app(
     runtime.consolidation = consolidation
     app.state.memory_consolidation = consolidation
     app.state.chat_runtime = runtime
+    app.state.memory_retriever = runtime.retriever
     app.state.debug_store = debug_store
     app.state.memory_store = memory_store
     app.state.memory_summary_store = summary_store

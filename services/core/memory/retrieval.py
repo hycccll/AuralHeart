@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 
 from memory.decay import age_days, derive_state
 from memory.injection import is_suppressed, suppression_multiplier
+from memory.retrieval_contract import Candidate
 from memory.semantic import SemanticIndexLike
 from memory.store import MemoryRecord, MemoryStore
 
@@ -46,22 +47,6 @@ SOURCE_WEIGHTS: dict[str, float] = {
     "reconstructed_detail": 0.8,
     "inferred_detail": 0.65,
 }
-
-
-@dataclass(frozen=True, slots=True)
-class Candidate:
-    """一条检索候选（B7 上下文装配按 score/来源渲染）。"""
-
-    id: str
-    content: str
-    type: str
-    source_tag: str
-    created_at: str
-    importance: float
-    score: float
-    #: 读取时派生的细节可回忆度；低于重建阈值时在装配前尝试重建。
-    detail: float = 1.0
-    refs: tuple[str, ...] = ()
 
 
 def r_score(

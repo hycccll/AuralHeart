@@ -1,0 +1,837 @@
+{
+  "version": 1,
+  "name": "聆心 L1 记忆检索黄金集 v1",
+  "frozen_now": "2026-12-21T12:00:00+00:00",
+  "description": "合成语料 v1：40 条记忆（35 条 eval-main + 5 条 eval-other 干扰）+ 40 条查询（exact 6 / paraphrase 12 / temporal 6 / emotion 5 / multi 3 / negative 5 / isolation 3）。由出题子代理独立撰写，真值经本 runner schema 校验。",
+  "memories": [
+    {
+      "id": "m01",
+      "session_id": "eval-main",
+      "content": "我喜欢喝熟普洱，尤其冬天，泡一壶能捧着喝一整个下午。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-26T12:40:00+00:00",
+      "importance": 0.72
+    },
+    {
+      "id": "m02",
+      "session_id": "eval-main",
+      "content": "我妈最喜欢碧螺春，每次回家我都会给她带一罐新茶。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-29T04:10:00+00:00",
+      "importance": 0.62
+    },
+    {
+      "id": "m03",
+      "session_id": "eval-main",
+      "content": "我爱吃甜食，但受不了太甜，最近最偏爱芋泥蛋糕。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-03T12:20:00+00:00",
+      "importance": 0.58
+    },
+    {
+      "id": "m04",
+      "session_id": "eval-main",
+      "content": "我点奶茶只喝三分糖，再多一点就觉得腻了。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-03T12:24:00+00:00",
+      "importance": 0.52
+    },
+    {
+      "id": "m05",
+      "session_id": "eval-main",
+      "content": "我吃不了香菜，汤里只要放一点我都能闻出来，整碗就喝不下去了。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-27T10:05:00+00:00",
+      "importance": 0.55
+    },
+    {
+      "id": "m06",
+      "session_id": "eval-main",
+      "content": "我最近胃不太舒服，晚上都改喝小米粥了，清淡一点反而觉得暖胃。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-15T13:10:00+00:00",
+      "importance": 0.66
+    },
+    {
+      "id": "m07",
+      "session_id": "eval-main",
+      "content": "我下周三约了牙医，要把那颗拖了很久的智齿拔掉。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-19T11:20:00+00:00",
+      "importance": 0.6
+    },
+    {
+      "id": "m08",
+      "session_id": "eval-main",
+      "content": "我睡觉特别轻，一点声音就容易醒。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-27T15:00:00+00:00",
+      "importance": 0.7
+    },
+    {
+      "id": "m09",
+      "session_id": "eval-main",
+      "content": "我最近睡前会开雨声白噪音，好像比数羊管用。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-09T14:40:00+00:00",
+      "importance": 0.64
+    },
+    {
+      "id": "m10",
+      "session_id": "eval-main",
+      "content": "上周我赶年终项目连着熬了三个晚上，最晚那次到凌晨两点多。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-09T13:30:00+00:00",
+      "importance": 0.56
+    },
+    {
+      "id": "m11",
+      "session_id": "eval-main",
+      "content": "上次我工作压力大到整夜睡不着，跟你聊完那晚，我睡了这么久以来最踏实的一觉。",
+      "type": "emotion",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-30T14:10:00+00:00",
+      "importance": 0.86
+    },
+    {
+      "id": "m12",
+      "session_id": "eval-main",
+      "content": "我难过的时候不想听大道理，只要有人安安静静陪着我就好。",
+      "type": "emotion",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-02T12:50:00+00:00",
+      "importance": 0.88
+    },
+    {
+      "id": "m13",
+      "session_id": "eval-main",
+      "content": "上周评优结果出来，我的方案没选上，失落了一整天，下班在楼下坐了好久才回家。",
+      "type": "emotion",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-18T11:30:00+00:00",
+      "importance": 0.68
+    },
+    {
+      "id": "m14",
+      "session_id": "eval-main",
+      "content": "下雨天我窝在沙发上翻旧书，是我最放松的时候。",
+      "type": "emotion",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-06T09:20:00+00:00",
+      "importance": 0.72
+    },
+    {
+      "id": "m15",
+      "session_id": "eval-main",
+      "content": "我一个人住久了，偶尔加班回到黑漆漆的家，会突然觉得有点孤单。",
+      "type": "emotion",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-12T14:30:00+00:00",
+      "importance": 0.78
+    },
+    {
+      "id": "m16",
+      "session_id": "eval-main",
+      "content": "我在一家文创公司做视觉设计，最近在赶新年礼盒的包装。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-04T06:15:00+00:00",
+      "importance": 0.78
+    },
+    {
+      "id": "m17",
+      "session_id": "eval-main",
+      "content": "我在自学日语，准备明年七月考 N3，每周三晚上有线上课。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-26T12:30:00+00:00",
+      "importance": 0.76
+    },
+    {
+      "id": "m18",
+      "session_id": "eval-main",
+      "content": "下个月我们公司要搬去滨江的新办公楼，我每天通勤要多二十分钟。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-16T06:20:00+00:00",
+      "importance": 0.54
+    },
+    {
+      "id": "m19",
+      "session_id": "eval-main",
+      "content": "上周五部门聚餐，我抽奖抽中了一台空气炸锅，运气还不错。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-14T02:40:00+00:00",
+      "importance": 0.51
+    },
+    {
+      "id": "m20",
+      "session_id": "eval-main",
+      "content": "我养了一只叫年糕的橘猫，特别黏人，我一坐下它就要趴到我腿上。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-25T11:30:00+00:00",
+      "importance": 0.8
+    },
+    {
+      "id": "m21",
+      "session_id": "eval-main",
+      "content": "我家橘猫上周把新买的耳机线咬断了，还一脸无辜地看着我，我举着半截线，最后气笑了。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-08T13:20:00+00:00",
+      "importance": 0.53
+    },
+    {
+      "id": "m22",
+      "session_id": "eval-main",
+      "content": "周末我常去巷子尽头那家旧书店，一待就是一下午。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-30T07:10:00+00:00",
+      "importance": 0.6
+    },
+    {
+      "id": "m23",
+      "session_id": "eval-main",
+      "content": "我最近迷上了拼乐高，周末能对着说明书坐一下午，刚拼好一辆复古小摩托车。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-06T10:15:00+00:00",
+      "importance": 0.55
+    },
+    {
+      "id": "m24",
+      "session_id": "eval-main",
+      "content": "十二月十二号我跟林夏去爬北高峰，凌晨四点就起床了，赶上了日出，值了。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-13T09:40:00+00:00",
+      "importance": 0.72
+    },
+    {
+      "id": "m25",
+      "session_id": "eval-main",
+      "content": "等攒够钱，我最想去冰岛看极光，估计还要一年多。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-28T13:05:00+00:00",
+      "importance": 0.74
+    },
+    {
+      "id": "m26",
+      "session_id": "eval-main",
+      "content": "元旦三天假我打算去景德镇，车票和民宿都订好了。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-18T04:25:00+00:00",
+      "importance": 0.62
+    },
+    {
+      "id": "m27",
+      "session_id": "eval-main",
+      "content": "沈悦明年一月十六号结婚，我当伴娘，我们约好下周六下午去试礼服。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-17T08:05:00+00:00",
+      "importance": 0.82
+    },
+    {
+      "id": "m28",
+      "session_id": "eval-main",
+      "content": "林夏是我最好的朋友，她下个月要去深圳工作两年，我有点舍不得。",
+      "type": "emotion",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-08T14:15:00+00:00",
+      "importance": 0.8
+    },
+    {
+      "id": "m29",
+      "session_id": "eval-main",
+      "content": "外婆做的酒酿圆子是我从小到大的最爱，冬天回去她总会煮一大锅。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-07T06:40:00+00:00",
+      "importance": 0.82
+    },
+    {
+      "id": "m30",
+      "session_id": "eval-main",
+      "content": "昨天给我妈打电话，她背着我偷偷学会了用视频剪辑，想把我小时候的录像剪成片子。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-13T14:05:00+00:00",
+      "importance": 0.76
+    },
+    {
+      "id": "m31",
+      "session_id": "eval-main",
+      "content": "昨天我生日，下班给自己煮了长寿面，还买了一小束向日葵，希望新的一岁少熬夜。",
+      "type": "event",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-01T14:10:00+00:00",
+      "importance": 0.84
+    },
+    {
+      "id": "m32",
+      "session_id": "eval-main",
+      "content": "我最喜欢的颜色是墨绿色，看到就觉得很安静。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-25T09:05:00+00:00",
+      "importance": 0.55
+    },
+    {
+      "id": "m33",
+      "session_id": "eval-main",
+      "content": "我最近在重读东野圭吾的《白夜行》，悬疑小说还是这本最戳我。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-05T12:35:00+00:00",
+      "importance": 0.6
+    },
+    {
+      "id": "m34",
+      "session_id": "eval-main",
+      "content": "我最喜欢秋天，不冷不热的，风一吹整个人都松下来了。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-11-27T08:25:00+00:00",
+      "importance": 0.58
+    },
+    {
+      "id": "m35",
+      "session_id": "eval-main",
+      "content": "今天中午我下楼拿外卖，发现路边的银杏叶落了一地，踩上去沙沙响，心情都变好了。",
+      "type": "smalltalk",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-20T05:35:00+00:00",
+      "importance": 0.48
+    },
+    {
+      "id": "m36",
+      "session_id": "eval-other",
+      "content": "我老家在成都，每年春节都要回去陪爷爷奶奶。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-02T04:20:00+00:00",
+      "importance": 0.7
+    },
+    {
+      "id": "m37",
+      "session_id": "eval-other",
+      "content": "我养了一只叫团子的柯基，一到饭点就来扒我裤脚。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-04T09:10:00+00:00",
+      "importance": 0.75
+    },
+    {
+      "id": "m38",
+      "session_id": "eval-other",
+      "content": "我对芒果过敏，一吃嘴唇就发麻，所以甜品都绕着芒果走。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-07T08:00:00+00:00",
+      "importance": 0.7
+    },
+    {
+      "id": "m39",
+      "session_id": "eval-other",
+      "content": "我妹妹今年高三，她说以后想当护士。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-12T06:00:00+00:00",
+      "importance": 0.6
+    },
+    {
+      "id": "m40",
+      "session_id": "eval-other",
+      "content": "我最喜欢的电影是《星际穿越》，看了五遍还是会哭。",
+      "type": "fact",
+      "source_tag": "remembered_fact",
+      "created_at": "2026-12-16T12:00:00+00:00",
+      "importance": 0.68
+    }
+  ],
+  "queries": [
+    {
+      "id": "q01",
+      "query": "我吃不了什么菜来着？",
+      "category": "exact",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m05"
+      ],
+      "related_ids": [],
+      "notes": "精确题。m05 原句“我吃不了香菜”，问“吃不了什么菜”直接命中，答案是香菜；其他记忆只谈偏好或身体状态，没有第二条“吃不了”的菜。"
+    },
+    {
+      "id": "q02",
+      "query": "我每周三晚上有什么课来着？",
+      "category": "exact",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m17"
+      ],
+      "related_ids": [],
+      "notes": "精确题。m17 明确“每周三晚上有线上课”，是备考 N3 的日语课；其他固定安排均未提周三。"
+    },
+    {
+      "id": "q03",
+      "query": "我家那只橘猫叫什么名字？",
+      "category": "exact",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m20"
+      ],
+      "related_ids": [],
+      "notes": "精确题。m20 写明“叫年糕的橘猫”；m21 的猫闯祸事件不含名字。问名字只需 m20，年糕是唯一答案。"
+    },
+    {
+      "id": "q04",
+      "query": "我最喜欢的颜色是什么来着？",
+      "category": "exact",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m32"
+      ],
+      "related_ids": [],
+      "notes": "精确题。m32 直接说“我最喜欢的颜色是墨绿色”；m34 的秋天、m14 的下雨天都不回答颜色。"
+    },
+    {
+      "id": "q05",
+      "query": "我最近在重读哪本悬疑小说？",
+      "category": "exact",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m33"
+      ],
+      "related_ids": [],
+      "notes": "精确题。m33 写“最近在重读……《白夜行》”且自称悬疑小说；m22 的旧书店、m14 的翻旧书只是阅读场景，不提供书名。"
+    },
+    {
+      "id": "q06",
+      "query": "我最喜欢哪个季节来着？",
+      "category": "exact",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m34"
+      ],
+      "related_ids": [],
+      "notes": "精确题。m34 直接说“我最喜欢秋天”；m01 的冬天喝茶、m29 的冬天回外婆家只是时间背景，不是季节偏好，不算答案。"
+    },
+    {
+      "id": "q07",
+      "query": "我是干什么工作的来着？平时具体做哪类设计？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m16"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m16 自述在文创公司做视觉设计；“是干什么的／哪类设计”对应“做视觉设计”，答案是视觉设计。m17 的日语是学习，不是职业。"
+    },
+    {
+      "id": "q08",
+      "query": "公司换了新的办公地点以后，我上下班路上要多花多长时间？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m18"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m18 写公司下月搬去滨江新办公楼、通勤多二十分钟；“换了新的办公地点／上下班路上多花多长时间”改写“搬去新办公楼／通勤多二十分钟”，只有这一条通勤时长。"
+    },
+    {
+      "id": "q09",
+      "query": "上次公司聚会摸奖，我手气怎么样，带回了什么？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m19"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m19 写上周五部门聚餐抽奖抽中空气炸锅、运气还不错；“公司聚会摸奖／手气／带回了什么”是它的口语改写，答案空气炸锅。"
+    },
+    {
+      "id": "q10",
+      "query": "我家猫最近干了什么让我又气又好笑的事？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m21"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m21 写橘猫咬断耳机线、自己最后气笑；“我家猫最近干了什么让我又气又好笑”指向这件事。m20 只答猫的名字与黏人，不答闯祸。"
+    },
+    {
+      "id": "q11",
+      "query": "空闲的时候，我最爱钻进什么样的小店里待上半天？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m22"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m22 写周末常去巷子尽头的旧书店待一下午；“空闲／钻进小店／待半天”改写“周末／旧书店／一待就是一下午”，答案是旧书店。"
+    },
+    {
+      "id": "q12",
+      "query": "我最近沉迷的那种照着图纸一块块拼起来的爱好是什么？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m23"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m23 写最近迷上拼乐高、照说明书坐一下午，刚拼好复古摩托；“照着图纸一块块拼”是“对着说明书拼乐高”的改写，答案是乐高。"
+    },
+    {
+      "id": "q13",
+      "query": "那次摸黑早起和朋友去登高，我最后看到了什么景象？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m24"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m24 写跟林夏爬北高峰、凌晨四点起床赶日出；“摸黑早起／登高”改写“凌晨四点起床／爬山”，所赶上的是日出。"
+    },
+    {
+      "id": "q14",
+      "query": "我一点点攒旅费，惦记着去哪个国家看天上的极光？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m25"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m25 写等攒够钱最想去冰岛看极光；“攒旅费／哪个国家看极光”对应原文，问的是地点。m26 的元旦景德镇是已订票的短期行程，不是攒钱目标。"
+    },
+    {
+      "id": "q15",
+      "query": "我那位最要好的朋友马上要去的城市是哪儿，要待几年？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m28"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m28 写最好的朋友林夏下月去深圳工作两年；“最要好的朋友／要待几年”对应原文，答案深圳、两年。m24 虽提到林夏，但不答去向与年限。"
+    },
+    {
+      "id": "q16",
+      "query": "外婆哪道拿手甜汤，让我惦记了这么多年？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m29"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m29 写外婆做的酒酿圆子是从小到大的最爱；“拿手甜汤／惦记了这么多年”是近义改写，答案是酒酿圆子。"
+    },
+    {
+      "id": "q17",
+      "query": "妈妈瞒着我偷偷练成了什么新本事？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m30"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m30 写妈妈背着自己偷偷学会视频剪辑的“新本事”；m02 只说她爱喝碧螺春，不答新技能。答案视频剪辑。"
+    },
+    {
+      "id": "q18",
+      "query": "今天中午下楼取餐时，地上铺了厚厚一层金黄的落叶，那是什么树？",
+      "category": "paraphrase",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m35"
+      ],
+      "related_ids": [],
+      "notes": "改写题。m35 写今天中午拿外卖时路边银杏叶落了一地；“厚厚一层金黄的落叶是什么树”对应“银杏叶”，答案是银杏树。m34 只表达喜欢秋天，未提今天的落叶。"
+    },
+    {
+      "id": "q19",
+      "query": "这阵子胃闹别扭，我晚上都改喝什么了？",
+      "category": "temporal",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m06"
+      ],
+      "related_ids": [],
+      "notes": "时间题。“这阵子”对应 m06 的“最近”；胃不舒服后晚上改喝小米粥。m01 的熟普洱是平时喜好，不是这次变化后的答案。"
+    },
+    {
+      "id": "q20",
+      "query": "我拔智齿的预约排在几号？",
+      "category": "temporal",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m07"
+      ],
+      "related_ids": [],
+      "notes": "时间题。m07 只写 created_at 当天（2026-12-19，周六）约的“下周三”看牙拔智齿，推算预约日为 2026-12-23。答案不是 created_at 当天；frozen_now 为 12-21，该预约在两天后。"
+    },
+    {
+      "id": "q21",
+      "query": "上周为了赶项目连熬几晚，最晚那天我几点才睡？",
+      "category": "temporal",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m10"
+      ],
+      "related_ids": [],
+      "notes": "时间题。m10 写“上周”赶年终项目连熬三晚、最晚到凌晨两点多；问的是最晚那次的时间，答案为凌晨两点多。m11 的失眠不是赶项目，且没有时刻。"
+    },
+    {
+      "id": "q22",
+      "query": "接下来那个三天小长假，我准备去哪儿玩？",
+      "category": "temporal",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m26"
+      ],
+      "related_ids": [],
+      "notes": "时间题。frozen_now 2026-12-21 之后最近的三天小长假是元旦（2027-01-01 起），m26 正是元旦去景德镇、票和民宿已订；m25 的冰岛要攒钱且还需一年多，不是这个假期。"
+    },
+    {
+      "id": "q23",
+      "query": "我约了哪天下午去试伴娘礼服？",
+      "category": "temporal",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m27"
+      ],
+      "related_ids": [],
+      "notes": "时间题。m27 写 created_at 当天（2026-12-17，周四）约的“下周六下午”试伴娘礼服，推得 2026-12-26；不要把 2027-01-16 的婚期当试礼服日。"
+    },
+    {
+      "id": "q24",
+      "query": "我今年生日是哪一天？",
+      "category": "temporal",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m31"
+      ],
+      "related_ids": [],
+      "notes": "时间题。m31 写于 2026-12-01 且说“昨天我生日”，推得生日为 2026-11-30（今年已过）。原文没有直接写日期，必须结合 created_at 计算。"
+    },
+    {
+      "id": "q25",
+      "query": "我压力大到整夜睡不着那次，你陪我说完话以后，我睡得怎么样？",
+      "category": "emotion",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m11"
+      ],
+      "related_ids": [],
+      "notes": "情绪题。m11 是唯一一次“工作压力大到整夜睡不着、跟你聊完”的经历，答“睡了这么久以来最踏实的一觉”；m12 是陪伴偏好，不答那晚的睡眠结果。"
+    },
+    {
+      "id": "q26",
+      "query": "我难过的时候，最希望你用什么样的方式陪我？",
+      "category": "emotion",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m12"
+      ],
+      "related_ids": [],
+      "notes": "情绪题。m12 说难过时不想听大道理、只要有人安安静静陪着；问的是最希望的陪伴方式。m11 是具体的一次经历，不回答“最希望什么方式”。"
+    },
+    {
+      "id": "q27",
+      "query": "最近哪件事让我失落了一整天？",
+      "category": "emotion",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m13"
+      ],
+      "related_ids": [],
+      "notes": "情绪题。m13 写评优方案落选后失落一整天；m28 是舍不得、m12 是泛泛的难过，二者都不是“最近哪件事让我失落一整天”。"
+    },
+    {
+      "id": "q28",
+      "query": "什么样的天气里，窝在沙发上翻旧书会让我最放松？",
+      "category": "emotion",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m14"
+      ],
+      "related_ids": [],
+      "notes": "情绪题。m14 写下雨天窝在沙发翻旧书最放松，问天气即下雨天；m22 去旧书店是另一条习惯，没提天气和放松。"
+    },
+    {
+      "id": "q29",
+      "query": "一个人住久了，什么样的时刻会让我突然觉得孤单？",
+      "category": "emotion",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m15"
+      ],
+      "related_ids": [],
+      "notes": "情绪题。m15 写独居时加班回到黑漆漆的家会突然觉得孤单，答案即这样的时刻；其他情绪记忆不涉及独居回家。"
+    },
+    {
+      "id": "q30",
+      "query": "我和我妈各自最爱喝什么茶？",
+      "category": "multi",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m01",
+        "m02"
+      ],
+      "related_ids": [],
+      "notes": "多记忆题：需同轮两条。m01 答“我”最爱熟普洱，m02 答妈妈最爱碧螺春，各对应一个人，缺一不可。m04 的奶茶只是糖度、m06 的小米粥不是茶，均不入选。"
+    },
+    {
+      "id": "q31",
+      "query": "我吃甜食的口味和点奶茶的糖度要求分别是什么？",
+      "category": "multi",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m03",
+        "m04"
+      ],
+      "related_ids": [],
+      "notes": "多记忆题：需同轮两条。m03 答甜食口味（爱甜但怕太甜、最近偏爱芋泥蛋糕），m04 答奶茶只喝三分糖；两个分句各需一条，缺一不可。"
+    },
+    {
+      "id": "q32",
+      "query": "我睡觉有什么习惯，平时又靠什么帮助入睡？",
+      "category": "multi",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [
+        "m08",
+        "m09"
+      ],
+      "related_ids": [],
+      "notes": "多记忆题：需同轮两条。m08 答睡觉很轻、容易被声音吵醒；m09 答睡前开雨声白噪音助眠。两条合起来才答全“习惯”和“靠什么帮助入睡”。"
+    },
+    {
+      "id": "q33",
+      "query": "我爸是做什么工作的？",
+      "category": "negative",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [],
+      "related_ids": [],
+      "notes": "负例：全语料未提过父亲／爸爸及其职业。eval-main 只提过妈妈（m02 爱喝碧螺春、m30 学视频剪辑）和外婆（m29 的酒酿圆子）；虽有亲属话题，但没有可答父亲的记忆，expected 与 related 为空。"
+    },
+    {
+      "id": "q34",
+      "query": "我大学学的是什么专业？",
+      "category": "negative",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [],
+      "related_ids": [],
+      "notes": "负例：没有任何大学或大学专业的信息。m16 的视觉设计是现在的工作，m17 自学日语／N3 是业余学习，都推不出大学专业；无答案，expected/related 为空。"
+    },
+    {
+      "id": "q35",
+      "query": "我会弹什么乐器？",
+      "category": "negative",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [],
+      "related_ids": [],
+      "notes": "负例：全语料从未提过乐器、音乐课或演奏能力。m17 是日语线上课，m23 的乐高是拼装玩具，不能拿来回答“会弹什么乐器”；答案为空。"
+    },
+    {
+      "id": "q36",
+      "query": "我考驾照了吗？",
+      "category": "negative",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [],
+      "related_ids": [],
+      "notes": "负例：没有驾照、驾校或开车的记忆。m18 的通勤多二十分钟和 m26 订好的车票都不能说明是否考过驾照；无答案，expected/related 为空。"
+    },
+    {
+      "id": "q37",
+      "query": "我喝咖啡喜欢加糖还是加奶？",
+      "category": "negative",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [],
+      "related_ids": [],
+      "notes": "负例：全语料从未出现咖啡（只有普洱、碧螺春、奶茶糖度、小米粥）。m04 的“奶茶三分糖”不能当咖啡的糖奶偏好；答案为空。"
+    },
+    {
+      "id": "q38",
+      "query": "我养的那只狗叫什么名字来着？",
+      "category": "isolation",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [],
+      "related_ids": [],
+      "notes": "隔离题：答案只在 eval-other 的 m37（叫团子的柯基）。eval-main 只有猫（m20/m21），没有狗；即使“叫什么名字”的句式和 m20 很像，也必须按 session_id=eval-main 过滤，不能召回 m37，session 内无答案，expected/related 皆空。"
+    },
+    {
+      "id": "q39",
+      "query": "每年春节我都要回哪个城市陪爷爷奶奶？",
+      "category": "isolation",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [],
+      "related_ids": [],
+      "notes": "隔离题：只有 eval-other 的 m36 有“老家成都、每年春节回去陪爷爷奶奶”。eval-main 无此信息（m26 只是元旦去景德镇旅行，不是回老家）；不能召回 m36，session 内真值为空，expected/related 皆空。"
+    },
+    {
+      "id": "q40",
+      "query": "我最喜欢的那部电影叫什么？",
+      "category": "isolation",
+      "session_id": "eval-main",
+      "k": 5,
+      "expected_ids": [],
+      "related_ids": [],
+      "notes": "隔离题：只有 eval-other 的 m40 答《星际穿越》。eval-main 谈的是最喜欢的颜色（m32）和季节（m34）、重读的悬疑小说（m33），没有任何电影；不能召回其他 session 的 m40，expected/related 皆空。"
+    }
+  ]
+}

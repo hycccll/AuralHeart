@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from emotion.feeling import strip_feeling_blocks
 from memory.db import utc_now_iso
-from memory.retrieval import Candidate
+from memory.retrieval_contract import Candidate, get_record
 from memory.store import MemoryRecord, new_memory_id
 from providers.sse import ModelChunk
 
@@ -142,9 +142,9 @@ async def maybe_reconstruct_candidate(
         return candidate, None
     retriever = runtime.retriever
     writeback = runtime.writeback
-    if retriever is None or writeback is None or not hasattr(retriever, "get_record"):
+    if retriever is None or writeback is None:
         return candidate, None
-    record = retriever.get_record(candidate.id)
+    record = get_record(retriever, candidate.id)
     if record is None:
         return candidate, None
     try:

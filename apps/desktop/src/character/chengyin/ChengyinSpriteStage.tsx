@@ -175,7 +175,7 @@ export default function ChengyinSpriteStage() {
           src={BASE_IMAGE}
           alt=""
           draggable={false}
-          className="absolute left-1/2 top-[2.97%] h-[96.09%] w-auto -translate-x-1/2"
+          className="absolute left-1/2 top-[3.06%] h-[95.44%] w-auto -translate-x-1/2"
         />
       ) : (
         <div className="relative h-full w-full">

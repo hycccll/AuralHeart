@@ -42,16 +42,14 @@ describe("chengyin idle motion", () => {
   it("assigns the eye layers a shared per-eye origin and squash", () => {
     const left = rigForLayer("eyelash_l");
     expect(left.transform).toContain("scaleY(var(--idle-blink");
-    expect(left.transformOrigin).toBe("50.59% 13.36%");
+    expect(left.transformOrigin).toBe("50.59% 13.31%");
     expect(rigForLayer("eyewhite_l").transformOrigin).toBe(left.transformOrigin);
     expect(rigForLayer("irides_l").transformOrigin).toBe(left.transformOrigin);
-    expect(rigForLayer("irides_r").transformOrigin).toBe("45.16% 13.55%");
+    expect(rigForLayer("irides_r").transformOrigin).toBe("45.05% 13.48%");
     expect(rigForLayer("legwear")).toEqual({});
     expect(rigForLayer("shoes")).toEqual({});
-    expect(rigForLayer("ribbon")).toEqual({});
-    expect(rigForLayer("belt_buckle")).toEqual({});
     expect(rigForLayer("front_hair").transform).toContain("rotate(var(--idle-hair-angle");
-    expect(rigForLayer("hairclip").transform).toBe(rigForLayer("front_hair").transform);
+    expect(rigForLayer("headwear").transform).toBe(rigForLayer("front_hair").transform);
     expect(rigForLayer("topwear").transform).toContain("translateY(var(--idle-breath-y");
   });
 
@@ -59,18 +57,21 @@ describe("chengyin idle motion", () => {
     const root = join(process.cwd(), "public", "character", "chengyin");
     const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf-8")) as {
       base: string;
+      canvas: { width: number; height: number };
       layers: { id: string; file: string }[];
     };
-    expect(manifest.layers).toHaveLength(25);
+    expect(manifest.canvas).toEqual({ width: 1536, height: 1536 });
+    expect(manifest.layers).toHaveLength(23);
     expect(existsSync(join(root, manifest.base))).toBe(true);
     for (const layer of manifest.layers) {
       expect(existsSync(join(root, layer.file)), layer.file).toBe(true);
     }
     const ids = manifest.layers.map((layer) => layer.id);
     expect(ids).toContain("shoes");
-    expect(ids).toContain("hairclip");
-    expect(ids).toContain("ribbon");
-    expect(ids).toContain("belt_buckle");
-    expect(ids.slice(-3)).toEqual(["hairclip", "ribbon", "belt_buckle"]);
+    expect(ids).toContain("headwear");
+    expect(ids).not.toContain("hairclip");
+    expect(ids).not.toContain("ribbon");
+    expect(ids).not.toContain("belt_buckle");
+    expect(ids.indexOf("shoes")).toBe(ids.indexOf("legwear") + 1);
   });
 });

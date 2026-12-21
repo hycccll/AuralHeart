@@ -1,29 +1,29 @@
 {
   "id": "chengyin",
   "name": "澄音",
-  "source": "See-through (single-image layer decomposition) + manual shoes/hairclip patches + ribbon split (above topwear) + belt/buckle overlay from the original design",
+  "source": "ModelScope See-through PSD (6), 1536x1536. Shoes layer supplied separately (shoes alpha cleaned). Neck flare trimmed below collar. Ribbon layering intentionally unchanged in this version.",
   "canvas": {
-    "width": 1280,
-    "height": 1280
+    "width": 1536,
+    "height": 1536
   },
   "base": "base.webp",
-  "baseCrop": [337, 38, 893, 1268],
+  "baseCrop": [406, 47, 1069, 1513],
   "layers": [
     {
       "id": "back_hair",
       "file": "layers/00_back_hair.png"
     },
     {
+      "id": "handwear_r",
+      "file": "layers/01_handwear_r.png"
+    },
+    {
       "id": "legwear",
-      "file": "layers/01_legwear.png"
+      "file": "layers/02_legwear.png"
     },
     {
       "id": "shoes",
-      "file": "layers/02_shoes.png"
-    },
-    {
-      "id": "handwear_r",
-      "file": "layers/03_handwear_r.png"
+      "file": "layers/03_shoes.png"
     },
     {
       "id": "handwear_l",
@@ -46,28 +46,28 @@
       "file": "layers/08_ears_r.png"
     },
     {
+      "id": "ears_l",
+      "file": "layers/09_ears_l.png"
+    },
+    {
       "id": "face",
-      "file": "layers/09_face.png"
+      "file": "layers/10_face.png"
     },
     {
       "id": "nose",
-      "file": "layers/10_nose.png"
-    },
-    {
-      "id": "ears_l",
-      "file": "layers/11_ears_l.png"
+      "file": "layers/11_nose.png"
     },
     {
       "id": "mouth",
       "file": "layers/12_mouth.png"
     },
     {
-      "id": "eyebrow_r",
-      "file": "layers/13_eyebrow_r.png"
+      "id": "eyebrow_l",
+      "file": "layers/13_eyebrow_l.png"
     },
     {
-      "id": "eyebrow_l",
-      "file": "layers/14_eyebrow_l.png"
+      "id": "eyebrow_r",
+      "file": "layers/14_eyebrow_r.png"
     },
     {
       "id": "eyewhite_r",
@@ -78,36 +78,28 @@
       "file": "layers/16_eyewhite_l.png"
     },
     {
-      "id": "irides_l",
-      "file": "layers/17_irides_l.png"
+      "id": "headwear",
+      "file": "layers/17_headwear.png"
     },
     {
-      "id": "eyelash_l",
-      "file": "layers/18_eyelash_l.png"
+      "id": "eyelash_r",
+      "file": "layers/18_eyelash_r.png"
     },
     {
       "id": "irides_r",
       "file": "layers/19_irides_r.png"
     },
     {
-      "id": "eyelash_r",
-      "file": "layers/20_eyelash_r.png"
+      "id": "eyelash_l",
+      "file": "layers/20_eyelash_l.png"
+    },
+    {
+      "id": "irides_l",
+      "file": "layers/21_irides_l.png"
     },
     {
       "id": "front_hair",
-      "file": "layers/21_front_hair.png"
-    },
-    {
-      "id": "hairclip",
-      "file": "layers/22_hairclip.png"
-    },
-    {
-      "id": "ribbon",
-      "file": "layers/23_ribbon.png"
-    },
-    {
-      "id": "belt_buckle",
-      "file": "layers/24_belt_buckle.png"
+      "file": "layers/22_front_hair.png"
     }
   ]
 }

@@ -27,14 +27,14 @@ const EYE_LAYERS = new Set([
   "eyelash_r",
 ]);
 
-/** 左/右眼组三层共用的缩放中心（1280 画布百分比），来自原 PSD 图层 bbox 并集中心。 */
+/** 左/右眼组三层共用的缩放中心（1536 画布百分比），来自 PSD (6) 图层 bbox 并集中心。 */
 const EYE_ORIGINS: Record<"l" | "r", string> = {
-  l: "50.59% 13.36%",
-  r: "45.16% 13.55%",
+  l: "50.59% 13.31%",
+  r: "45.05% 13.48%",
 };
 
 const UPPER_BODY = new Set(["topwear", "handwear_r", "handwear_l", "neck"]);
-const FRONT_HAIR = new Set(["front_hair", "hairclip"]);
+const FRONT_HAIR = new Set(["front_hair", "headwear"]);
 const HAIR_ORIGIN = "47.3% 6.5%";
 
 const FRONT_HAIR_TRANSFORM = `${BREATH}${DRIFT} translateX(var(--idle-hair-x, 0px)) rotate(var(--idle-hair-angle, 0deg))`;

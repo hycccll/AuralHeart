@@ -41,6 +41,9 @@ def test_server_sends_periodic_heartbeat_ping() -> None:
     with TestClient(app) as client, client.websocket_connect("/ws") as ws:
         open_session(ws)
         message = ws.receive_json()
+        if message["type"] == "world.snapshot":
+            # session.open 后的房间快照先于第一条心跳到达。
+            message = ws.receive_json()
         assert message["type"] == "ping"
         assert message["traceId"]
 

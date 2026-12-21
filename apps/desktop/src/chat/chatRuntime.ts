@@ -18,8 +18,10 @@ import {
   type WsToolStatusEvent,
 } from "../api/wsClient";
 import type { EmotionUpdatePayload } from "../api/protocolTypes";
+import type { ServerMessage } from "../api/protocol";
 import { useAppStore, type Mood } from "../store/appStore";
 import { useChatStore } from "../store/chatStore";
+import { useWorldStore } from "../store/worldStore";
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, settingsRepository } from "../settings/settings";
 
 import { FeelingBlockFilter } from "./feelingFilter";
@@ -130,6 +132,15 @@ function handleEmotion(event: EmotionUpdatePayload): void {
   useAppStore.getState().setMood(moodFromEmotion(event.state.moodLabel));
 }
 
+/** world.snapshot / action.start 只更新 worldStore（房间是她自己的，前端不提供控制入口）。 */
+function handleServerMessage(message: ServerMessage): void {
+  if (message.type === "world.snapshot") {
+    useWorldStore.getState().applySnapshot(message.payload);
+  } else if (message.type === "action.start") {
+    useWorldStore.getState().applyAction(message.payload as Record<string, unknown>);
+  }
+}
+
 function handleError(event: WsErrorEvent): void {
   const store = useChatStore.getState();
   if (event.code === "cancelled") {
@@ -189,6 +200,7 @@ async function openChatClient(): Promise<void> {
       onInterrupted: handleInterrupt,
       onToolStatus: handleToolStatus,
       onEmotion: handleEmotion,
+      onMessage: handleServerMessage,
       onError: handleError,
     },
   });

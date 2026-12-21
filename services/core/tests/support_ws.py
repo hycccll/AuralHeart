@@ -103,7 +103,8 @@ def start_chat(ws: Any, text: str, trace_id: str = "trace-chat") -> None:
 
 def expect_error(ws: Any, trace_id: str, code: str) -> dict[str, Any]:
     message = ws.receive_json()
-    while message["type"] == "chat.accepted":
+    # session.open 成功后，有 world 的 App 会先发一条只读 world.snapshot；它不是 test 的目标错误帧。
+    while message["type"] in ("chat.accepted", "world.snapshot"):
         message = ws.receive_json()
     assert message["type"] == "error", message
     assert message["traceId"] == trace_id

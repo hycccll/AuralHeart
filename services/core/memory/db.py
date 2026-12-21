@@ -130,6 +130,16 @@ CREATE TABLE IF NOT EXISTS person_history (
     cause       TEXT NOT NULL,
     created_at  TEXT NOT NULL
 );
+
+-- 澄音自己的房间/世界状态：由她的行为和 tick 改，客户端只读（无用户直控入口）。
+CREATE TABLE IF NOT EXISTS world_state (
+    session_id       TEXT PRIMARY KEY,
+    lamp_on          INTEGER NOT NULL DEFAULT 0,
+    lamp_changed_at  TEXT,
+    lamp_reason      TEXT,
+    lamp_changed_by  TEXT,
+    updated_at       TEXT NOT NULL
+);
 """
 
 

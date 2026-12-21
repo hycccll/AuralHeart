@@ -36,6 +36,7 @@ MAX_TOOL_RESULT_CHARS = 4000
 class ToolPermission(StrEnum):
     MEMORY_READ = "memory.read"
     MEMORY_WRITE = "memory.write"
+    ROOM_ACTION = "room.action"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,11 +128,36 @@ _SPECS: tuple[ToolSpec, ...] = (
         permission=ToolPermission.MEMORY_WRITE,
     ),
 )
-_BY_WIRE: dict[str, ToolSpec] = {spec.wire_name: spec for spec in _SPECS}
+
+_ROOM_SPECS: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        name="room.lamp",
+        wire_name="room_lamp",
+        description=(
+            "澄音自己书桌上的台灯。只有你自己决定要开灯或关灯时才调用；"
+            "这是你自己的生活动作，不是听命于用户的遥控器——用户的话只是建议，由你决定。"
+            "调用后会在你这轮回复发完之后真正生效。"
+        ),
+        parameters=_schema(
+            {
+                "on": {"type": "boolean", "description": "true=打开台灯，false=关掉台灯"},
+                "reason": {
+                    "type": "string",
+                    "description": "你自己为什么想这么做（可选短句，如‘天黑了，有点暗’）",
+                },
+            },
+            ["on"],
+        ),
+        permission=ToolPermission.ROOM_ACTION,
+    ),
+)
+_ALL_SPECS: tuple[ToolSpec, ...] = _SPECS + _ROOM_SPECS
+_BY_WIRE: dict[str, ToolSpec] = {spec.wire_name: spec for spec in _ALL_SPECS}
 
 
-def tool_definitions() -> list[dict[str, Any]]:
-    """OpenAI 兼容的函数工具定义列表（使用 wire 名）。"""
+def tool_definitions(*, include_room: bool = False) -> list[dict[str, Any]]:
+    """OpenAI 兼容的函数工具定义列表（使用 wire 名；room 工具仅在房间可用时追加）。"""
+    specs = _ALL_SPECS if include_room else _SPECS
     return [
         {
             "type": "function",
@@ -141,7 +167,7 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "parameters": spec.parameters,
             },
         }
-        for spec in _SPECS
+        for spec in specs
     ]
 
 
@@ -200,8 +226,8 @@ class MemoryToolbox:
     def __init__(self, store: MemoryStore) -> None:
         self._store = store
 
-    def definitions(self) -> list[dict[str, Any]]:
-        return tool_definitions()
+    def definitions(self, *, include_room: bool = False) -> list[dict[str, Any]]:
+        return tool_definitions(include_room=include_room)
 
     def display_name(self, wire_name: str) -> str:
         return display_tool_name(wire_name)
@@ -241,6 +267,8 @@ class MemoryToolbox:
                 session_id=session_id,
                 context_text=context_text,
             )
+        elif name == "room_lamp":
+            payload = self._room_lamp(args, runtime=runtime, session_id=session_id)
         else:
             raise ValueError(f"未实现的工具 {name!r}")
         return _truncate(_dump(payload), spec.max_result_chars)
@@ -386,3 +414,19 @@ class MemoryToolbox:
             "refs": list(draft.refs),
             "memoryId": new_record.id,
         }
+
+    def _room_lamp(
+        self, args: dict[str, Any], *, runtime: ChatRuntime, session_id: str
+    ) -> dict[str, Any]:
+        world = runtime.world
+        if world is None:
+            raise ValueError("当前没有可用的房间状态")
+        on = args.get("on")
+        if not isinstance(on, bool):
+            raise ValueError("on 必须是布尔值")
+        reason = args.get("reason", "")
+        if not isinstance(reason, str):
+            raise ValueError("reason 必须是字符串")
+        if len(reason) > 200:
+            raise ValueError("reason 不能超过 200 字")
+        return world.request_lamp(session_id, on, reason=reason)

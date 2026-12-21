@@ -4,6 +4,7 @@ import { connectChat } from "../chat/chatRuntime";
 import { loadInitialHistory } from "../chat/history";
 import CharacterStage from "../components/CharacterStage";
 import CharacterStatusRail from "../components/CharacterStatusRail";
+import RoomAmbience from "../components/RoomAmbience";
 import WeatherLayer from "../components/WeatherLayer";
 import { useWeatherStore } from "../store/weatherStore";
 import ChatView from "../views/ChatView";
@@ -146,6 +147,7 @@ export default function App() {
         <div className="stage-shade absolute inset-0" />
         {isChat ? <CharacterStage /> : null}
         <WeatherLayer condition={weather?.condition ?? null} />
+        {isChat ? <RoomAmbience /> : null}
       </div>
 
       {isChat ? (

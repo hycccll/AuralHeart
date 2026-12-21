@@ -52,6 +52,9 @@ from session.hub import ConnectionHub
 from session.proactive import ProactiveService
 from session.registry import HandlerRegistry
 from session.ws import ServerConfig, WebSocketEndpoint
+from world.service import WorldService
+from world.store import WorldStore
+from world.tick import WorldTickService
 
 logger = logging.getLogger(__name__)
 
@@ -80,9 +83,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     consolidation = getattr(app.state, "memory_consolidation", None)
     if consolidation is not None:
         consolidation.start()
+    world_tick = getattr(app.state, "world_tick", None)
+    if world_tick is not None:
+        world_tick.start()
     try:
         yield
     finally:
+        if world_tick is not None:
+            await world_tick.aclose()
         if consolidation is not None:
             await consolidation.aclose()
         if proactive is not None:
@@ -104,6 +112,8 @@ def create_app(
     summary_store: MemorySummaryStore | None = None,
     retriever: MemoryRetrieverLike | None = None,
     enable_auto_consolidation: bool | None = None,
+    world_service: WorldService | None = None,
+    enable_world_tick: bool | None = None,
 ) -> FastAPI:
     """构建 FastAPI 应用（测试与 uvicorn 共用；可注入 WS 配置/注册表/设置/聊天运行时）。"""
     app = FastAPI(title="聆心 Core", version=__version__, lifespan=lifespan)
@@ -186,6 +196,20 @@ def create_app(
     register_debug_routes(app, runtime.settings, debug_store)
 
     hub = ConnectionHub()
+    # 澄音自己的生活房间：生产默认创建 + 启 tick；测试注入 chat_runtime 时默认保持无 world。
+    if world_service is None and chat_runtime is None:
+        world_service = WorldService(WorldStore(memory_store.database), hub)
+    if world_service is not None:
+        runtime.world = world_service
+        if world_service.hub is None:
+            world_service.hub = hub
+    if enable_world_tick is None:
+        enable_world_tick = chat_runtime is None and world_service is not None
+    world_tick = (
+        WorldTickService(world_service) if enable_world_tick and world_service is not None else None
+    )
+    app.state.world_service = world_service
+    app.state.world_tick = world_tick
     endpoint = WebSocketEndpoint(ws_registry, ws_config, runtime, hub=hub)
     app.state.hub = hub
     app.state.proactive_service = ProactiveService(runtime, hub)

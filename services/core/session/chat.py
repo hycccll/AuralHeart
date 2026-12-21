@@ -71,6 +71,7 @@ from session.protocol_io import new_message_id
 
 if TYPE_CHECKING:
     from session.ws import ClientSession, Turn
+    from world.service import WorldService
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +123,7 @@ class ChatRuntime:
         debug: DebugTraceStore | None = None,
         tools: MemoryToolbox | None = None,
         summaries: MemorySummaryStore | None = None,
+        world: WorldService | None = None,
     ) -> None:
         self.settings = settings
         self._provider_factory = provider_factory
@@ -140,6 +142,8 @@ class ChatRuntime:
         self.tools = tools
         #: 第三层「相处摘要」；None 时不注入。
         self.summaries = summaries
+        #: 澄音自己的生活房间（world_state / tick / 对话工具）；None 表示无房间上下文。
+        self.world = world
         #: 摘要自动触发服务（main 装配时挂上；None 表示纯手动/测试）。
         self.consolidation: MemoryConsolidationService | None = None
         #: 多气泡之间的显示停顿（秒）；由 create_app 从 ServerConfig 写入，首个气泡不等。
@@ -316,7 +320,7 @@ async def stream_turn(
             conversation = await converse(
                 cast(SupportsStream, provider),
                 messages,
-                toolbox.definitions(),
+                toolbox.definitions(include_room=runtime.world is not None),
                 execute_tool,
                 on_reasoning=collect_reasoning,
             )
@@ -373,6 +377,12 @@ async def stream_turn(
             ),
             turn.trace_id,
         )
+        if runtime.world is not None and session.character_id:
+            try:
+                # 说出口之后才真的做：本轮工具登记的台灯动作等 chat.done 之后再生效并广播。
+                await runtime.world.flush_pending(session.character_id)
+            except Exception:
+                logger.exception("执行待生效房间动作失败（不影响已完成的回复）")
         logger.info(
             "chat.done turnId=%s bubbles=%d visibleChars=%d reasoningChars=%d "
             "toolCalls=%d finish=%s",
@@ -400,6 +410,8 @@ async def stream_turn(
     finally:
         if provider is not None:
             await provider.aclose()
+        if runtime.world is not None and session.character_id:
+            runtime.world.discard_pending(session.character_id)
         # cancel 路径由 handle_chat_cancel 回 error(cancelled)，这里只清理回合。
         session.discard_turn(turn.turn_id)
 
@@ -425,6 +437,12 @@ async def _build_messages(
         else None
     )
     relationship_guard = render_relationship_guard(person)
+    room_line: str | None = None
+    if runtime.world is not None and session_id:
+        try:
+            room_line = runtime.world.context_line(session_id)
+        except Exception:
+            logger.exception("读取房间状态失败，跳过房间上下文")
     candidates = _retrieve_candidates(session_id, "\n".join(user_texts), runtime)
     if candidates:
         candidates = list(candidates)
@@ -460,6 +478,8 @@ async def _build_messages(
             summary_text=summary_text,
         )
         assembled_messages = list(assembled.messages)
+        if room_line is not None:
+            assembled_messages.append({"role": "system", "content": room_line})
         if proactive:
             assembled_messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
         if runtime.person_store is not None:
@@ -473,6 +493,8 @@ async def _build_messages(
             0,
             {"role": "system", "content": f"（可参考的记忆）{candidates[0].content}"},
         )
+    if room_line is not None:
+        messages.append({"role": "system", "content": room_line})
     if proactive:
         messages.append({"role": "system", "content": PROACTIVE_IDLE_NUDGE})
     if runtime.person_store is not None:

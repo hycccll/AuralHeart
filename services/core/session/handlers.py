@@ -93,6 +93,10 @@ async def handle_session_open(ctx: MessageContext, message: BaseModel) -> None:
         return
 
     session.bind(character_id, context_window_tokens)
+    runtime = session.chat_runtime
+    world_service = getattr(runtime, "world", None) if runtime is not None else None
+    if world_service is not None:
+        await world_service.send_snapshot(session, ctx.trace_id)
     logger.info(
         "session.open 成功 connectionId=%s traceId=%s character=%s contextWindowTokens=%d",
         session.connection_id,

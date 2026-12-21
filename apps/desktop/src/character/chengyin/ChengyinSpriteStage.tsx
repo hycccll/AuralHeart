@@ -7,6 +7,14 @@
  */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+import {
+  MOUTH_PRELOAD_URLS,
+  expressionCssVariables,
+  mouthFor,
+  mouthImage,
+  type ChengyinExpression,
+  type MouthShape,
+} from "./expression";
 import { BLINK_DURATION_MS, blinkScale, idlePose, nextBlinkDelay } from "./idleMotion";
 import { rigForLayer } from "./rig";
 
@@ -50,9 +58,24 @@ function loadImage(src: string): Promise<void> {
   });
 }
 
-export default function ChengyinSpriteStage() {
+export interface ChengyinSpriteStageProps {
+  /** 来自 appStore.mood 的三档表情（calm / warm / curious） */
+  expression?: ChengyinExpression;
+  /** 有 assistant 正在流式出字时为 true；思考/等待时不张嘴 */
+  speaking?: boolean;
+}
+
+export default function ChengyinSpriteStage({
+  expression = "calm",
+  speaking = false,
+}: ChengyinSpriteStageProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [layers, setLayers] = useState<LayerFile[] | null>(null);
+  const [mouth, setMouth] = useState<MouthShape>("rest");
+  const expressionRef = useRef(expression);
+  const speakingRef = useRef(speaking);
+  const speakingStartedAtRef = useRef(0);
+  const mouthRef = useRef<MouthShape>("rest");
 
   useEffect(() => {
     let cancelled = false;
@@ -70,7 +93,10 @@ export default function ChengyinSpriteStage() {
         ) {
           throw new Error("manifest layer shape");
         }
-        await Promise.all(files.map((layer) => loadImage(`${ASSET_ROOT}${layer.file}`)));
+        await Promise.all([
+          ...files.map((layer) => loadImage(`${ASSET_ROOT}${layer.file}`)),
+          ...MOUTH_PRELOAD_URLS.map(loadImage),
+        ]);
         if (!cancelled) setLayers(files);
       } catch {
         // 保持静态 base.webp 回退；聊天不受影响。
@@ -82,6 +108,26 @@ export default function ChengyinSpriteStage() {
       cancelled = true;
     };
   }, []);
+
+  // 表情变量只在 expression 变化时写；不放进 idle 的 setNeutral，否则停动画会把表情也抹掉。
+  // speaking true 时重置口型计时；speaking false 时回到该表情的静态嘴型（curious → 小 o）。
+  useEffect(() => {
+    expressionRef.current = expression;
+    speakingRef.current = speaking;
+    if (speaking) {
+      speakingStartedAtRef.current = performance.now();
+    } else {
+      const restMouth = mouthFor(expression, false, 0);
+      mouthRef.current = restMouth;
+      setMouth(restMouth);
+    }
+    const root = rootRef.current;
+    if (root !== null) {
+      for (const [name, value] of Object.entries(expressionCssVariables(expression))) {
+        root.style.setProperty(name, value);
+      }
+    }
+  }, [expression, speaking]);
 
   useEffect(() => {
     if (layers === null) return;
@@ -96,6 +142,11 @@ export default function ChengyinSpriteStage() {
     let nextBlinkAt = 0;
     let blinkStartedAt = -1;
 
+    const settleMouth = () => {
+      const restMouth = mouthFor(expressionRef.current, false, 0);
+      mouthRef.current = restMouth;
+      setMouth(restMouth);
+    };
     const setVariable = (name: string, value: string) => root.style.setProperty(name, value);
     const setNeutral = () => {
       for (const [name, value] of Object.entries(NEUTRAL_VARIABLES)) setVariable(name, value);
@@ -132,6 +183,16 @@ export default function ChengyinSpriteStage() {
         }
       }
       setVariable("--idle-blink", blink.toFixed(3));
+
+      const nextMouth = mouthFor(
+        expressionRef.current,
+        speakingRef.current,
+        now - speakingStartedAtRef.current,
+      );
+      if (nextMouth !== mouthRef.current) {
+        mouthRef.current = nextMouth;
+        setMouth(nextMouth);
+      }
     };
 
     const startLoop = () => {
@@ -143,6 +204,7 @@ export default function ChengyinSpriteStage() {
       lastFrame = 0;
       blinkStartedAt = -1;
       nextBlinkAt = start + nextBlinkDelay() + 800;
+      if (speakingRef.current) speakingStartedAtRef.current = performance.now();
       running = true;
       raf = requestAnimationFrame(frame);
     };
@@ -151,6 +213,7 @@ export default function ChengyinSpriteStage() {
     const onMotionChange = () => {
       stop();
       startLoop();
+      if (media.matches) settleMouth();
     };
     media.addEventListener("change", onMotionChange);
 
@@ -166,6 +229,8 @@ export default function ChengyinSpriteStage() {
       aria-hidden="true"
       data-character="chengyin"
       data-character-mode={layers === null ? "static-base" : "sprite-idle"}
+      data-expression={expression}
+      data-speaking={speaking ? "true" : "false"}
       className="pointer-events-none absolute z-[1] hidden -translate-x-1/2 select-none lg:block"
       style={STAGE_STYLE}
     >
@@ -179,17 +244,23 @@ export default function ChengyinSpriteStage() {
         />
       ) : (
         <div className="relative h-full w-full">
-          {layers.map((layer) => (
-            <img
-              key={layer.id}
-              src={`${ASSET_ROOT}${layer.file}`}
-              alt=""
-              draggable={false}
-              loading="eager"
-              className="absolute inset-0 h-full w-full"
-              style={rigForLayer(layer.id)}
-            />
-          ))}
+          {layers.map((layer) => {
+            const src =
+              layer.id === "mouth"
+                ? mouthImage(mouth, `${ASSET_ROOT}${layer.file}`)
+                : `${ASSET_ROOT}${layer.file}`;
+            return (
+              <img
+                key={layer.id}
+                src={src}
+                alt=""
+                draggable={false}
+                loading="eager"
+                className="absolute inset-0 h-full w-full"
+                style={rigForLayer(layer.id)}
+              />
+            );
+          })}
         </div>
       )}
     </div>

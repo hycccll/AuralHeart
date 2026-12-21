@@ -6,14 +6,37 @@ export type TimeOfDay = "dawn" | "day" | "dusk" | "night";
 export interface TimeBand {
   id: TimeOfDay;
   label: string;
+  /** 书桌摇臂台灯亮着的版本（原画） */
   image: string;
+  /** 同一房间、书桌台灯关掉的版本：灯罩熄、桌面/音箱/抽屉受光减弱；其它灯不变 */
+  lampOffImage: string;
 }
 
 export const TIME_BANDS: TimeBand[] = [
-  { id: "dawn", label: "清晨", image: "/backgrounds/dawn.webp" },
-  { id: "day", label: "白昼", image: "/backgrounds/day.webp" },
-  { id: "dusk", label: "黄昏", image: "/backgrounds/dusk.webp" },
-  { id: "night", label: "雨夜", image: "/backgrounds/night.webp" },
+  {
+    id: "dawn",
+    label: "清晨",
+    image: "/backgrounds/dawn.webp",
+    lampOffImage: "/backgrounds/dawn-lamp-off.webp",
+  },
+  {
+    id: "day",
+    label: "白昼",
+    image: "/backgrounds/day.webp",
+    lampOffImage: "/backgrounds/day-lamp-off.webp",
+  },
+  {
+    id: "dusk",
+    label: "黄昏",
+    image: "/backgrounds/dusk.webp",
+    lampOffImage: "/backgrounds/dusk-lamp-off.webp",
+  },
+  {
+    id: "night",
+    label: "雨夜",
+    image: "/backgrounds/night.webp",
+    lampOffImage: "/backgrounds/night-lamp-off.webp",
+  },
 ];
 
 export const TIME_PREVIEW_STORAGE_KEY = "auralheart.time-preview.v1";
@@ -38,6 +61,11 @@ export function currentTimeOfDay(now: Date = new Date()): TimeOfDay {
 
 export function timeBandFor(id: TimeOfDay): TimeBand {
   return TIME_BANDS.find((band) => band.id === id) ?? TIME_BANDS[TIME_BANDS.length - 1];
+}
+
+/** 灯亮用原画，灯关用同构图的 lamp-off 版本。 */
+export function timeBandImage(band: TimeBand, lampOn: boolean): string {
+  return lampOn ? band.image : band.lampOffImage;
 }
 
 function defaultStorage(): Storage | null {

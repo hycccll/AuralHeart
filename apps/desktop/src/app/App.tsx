@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 
 import { connectChat } from "../chat/chatRuntime";
 import { loadInitialHistory } from "../chat/history";
 import CharacterStage from "../components/CharacterStage";
 import CharacterStatusRail from "../components/CharacterStatusRail";
-import RoomAmbience from "../components/RoomAmbience";
 import WeatherLayer from "../components/WeatherLayer";
 import { useWeatherStore } from "../store/weatherStore";
+import { useWorldStore } from "../store/worldStore";
 import ChatView from "../views/ChatView";
 import DebugView from "../views/DebugView";
 import HomeView from "../views/HomeView";
@@ -108,6 +108,7 @@ export default function App() {
   const [view, setView] = useState<View>("chat");
   const timeOfDay = useTimeOfDay();
   const weather = useWeatherStore((state) => state.weather);
+  const lampOn = useWorldStore((state) => state.lampOn);
   const weatherSummary = weather
     ? `${weather.label}${weather.temperatureC !== null ? ` ${Math.round(weather.temperatureC)}°` : ""}`
     : null;
@@ -132,22 +133,33 @@ export default function App() {
     <div
       className="relative flex h-screen flex-col overflow-hidden bg-night-950 text-[#e8e3d8]"
       data-time-of-day={timeOfDay.id}
+      data-room-lamp={lampOn ? "on" : "off"}
     >
       <div aria-hidden="true" className="absolute inset-0">
-        {TIME_BANDS.map((band) => (
-          <div
-            key={band.id}
-            className="absolute inset-0 bg-cover bg-center transition-opacity duration-[1200ms] ease-out"
-            style={{
-              backgroundImage: `url("${band.image}")`,
-              opacity: band.id === timeOfDay.id ? 1 : 0,
-            }}
-          />
-        ))}
+        {TIME_BANDS.map((band) => {
+          const bandActive = band.id === timeOfDay.id;
+          return (
+            <Fragment key={band.id}>
+              <div
+                className="absolute inset-0 bg-cover bg-center transition-opacity duration-[650ms] ease-out"
+                style={{
+                  backgroundImage: `url("${band.image}")`,
+                  opacity: bandActive && lampOn ? 1 : 0,
+                }}
+              />
+              <div
+                className="absolute inset-0 bg-cover bg-center transition-opacity duration-[650ms] ease-out"
+                style={{
+                  backgroundImage: `url("${band.lampOffImage}")`,
+                  opacity: bandActive && !lampOn ? 1 : 0,
+                }}
+              />
+            </Fragment>
+          );
+        })}
         <div className="stage-shade absolute inset-0" />
         {isChat ? <CharacterStage /> : null}
         <WeatherLayer condition={weather?.condition ?? null} />
-        {isChat ? <RoomAmbience /> : null}
       </div>
 
       {isChat ? (

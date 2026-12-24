@@ -110,9 +110,8 @@ pre-commit run ruff -a           # 只跑某个 hook
 
 ### 4.4 为什么全部用本地 hook
 
-当前开发机访问 GitHub 超时（`git ls-remote https://github.com/...` 连接被重置），无法拉取
-`pre-commit/pre-commit-hooks`、`astral-sh/ruff-pre-commit` 等远端 hook 仓库。因此本配置
-**不使用远端 hook 仓库**，统一用 `repo: local` + `language: system`：
+本地 hook 被设计为不依赖远端 hook 仓库（开发早期网络不稳定时也能离线运行），
+统一用 `repo: local` + `language: system`：
 
 - Python 工具走 `uv run --project services/core`；
 - 前端工具走 `npm --prefix apps/desktop exec`；
@@ -152,13 +151,13 @@ pre-commit run ruff -a           # 只跑某个 hook
 - CI 里显式跑 `tsc --noEmit` 与 `vite build` 两个独立步骤，便于从失败步骤直接定位问题。
 - 只有 CI 通过才可合并；不合并时不要绕过检查（`--no-verify` 仅限紧急本地提交，且事后补跑）。
 
-## 6. 远程仓库接上后要做什么
+## 6. 远程仓库与 CI 当前状态 / 待办
 
 1. **确认默认分支名**：workflow 的 `push` 当前监听所有分支，`concurrency` 按 `github.ref` 分组；
    若团队只想在 `main` 上跑 push，可加 `push: branches: [main]`（PR 仍会全跑）。
 2. **设置分支保护**：把 `CI 汇总`（job id `ci`）设为 required status check，禁止直接 push 默认分支。
-3. **首次 push 后看真实运行结果**：当前仓库没有远程、本机也没有 GitHub CLI，CI **从未在 GitHub 上
-   真正执行过**；第一次 push 后必须检查 Actions 日志，确认 `actions/checkout`、`setup-node`、
+3. **首次 push 后看真实运行结果**：仓库已接入 GitHub `hycccll/AuralHeart`（当前 Private）；本机没有
+   GitHub CLI，Actions 运行结果需在有权限的 GitHub 页面确认。确认 `actions/checkout`、`setup-node`、
    `setup-uv`、`setup-python` 的版本可用（action 大版本可能随 GitHub 更新）。
 4. **缓存**：`setup-node` 缓存 npm、`setup-uv` 缓存 uv；缓存 key 绑定各自锁文件，锁文件变化会失效重建。
 5. **网络与镜像**：GitHub Actions runner 直连 npm/PyPI 一般无障碍；若组织要求走镜像，在

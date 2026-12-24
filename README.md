@@ -1,80 +1,112 @@
-# 聆心（AuralHeart）
+<div align="center">
 
-聆心是一个本地优先的 AI 桌面伴侣：模型由你自带 OpenAI 兼容 API，记忆、情感与人物模型都落在本机。
+<img src="docs/design/character/avatar/chengyin-avatar-512.png" width="132" alt="澄音头像" />
 
-## 目录结构
+# 聆心 · AuralHeart
 
-严格对应 [docs/聆心-开发-v1.md](docs/聆心-开发-v1.md) §3：
+**本地优先的 AI 桌面伴侣——她有自己的记忆、情绪，和一间会自己开灯的书房。**
 
-```
-apps/desktop/        Tauri 2 + React 桌面壳与界面
-  src/app/           应用装配与启动
-  src/views/         页面（聊天、记忆管理、设置、调试）
-  src/components/    通用组件
-  src/scene/         场景与物件锚点
-  src/avatar/        立绘渲染
-  src/store/         前端状态（zustand）
-  src/api/           WS / HTTP 客户端
-  src/styles/        样式与 Tailwind 入口
-  src-tauri/         Tauri 2 Rust 壳（窗口 + sidecar 生命周期）
-services/core/       Python 3.11 core（FastAPI + WS）
-  app/main.py        服务入口
-  agent/             agent 循环、工具注册与实现
-  context/           上下文预算、装配、裁剪、观测
-  memory/            store、decay、retrieval_adapter、injection、reconstruct、writeback
-  emotion/           feeling 解析、person_model、规则、projection
-  intent/            意图分类器与配额
-  providers/         model、retriever、store
-  protocol/          pydantic → schema.json
-  config/            配置与默认值
-protocol/schema.json 前后端协议单一来源（由 services/core/protocol 生成）
-docs/                项目文档
-assets/              公开素材（assets/private/ 为私有素材，内容不入库）
-scripts/             开发与打包脚本
-tests/               跨端与端到端测试
-```
+</div>
 
-## 本地运行
+![澄音在雨夜书房里：左图台灯关着，右图台灯亮着](docs/design/ui-shell-v16-lamp-zoom.jpg)
 
-> 安装/配置章节待 T8-2 补；以下为开发期路径。
+> 当前是 Windows 上的 **P0 可运行开发版**。现有表现是分层 2D 立绘 + 四时段书房；
+> Live2D / three.js 3D 舞台（走动、坐、躺、真灯光）是后续方向，还没有落地。
 
-前置：Node 18+、Rust stable、[uv](https://docs.astral.sh/uv/)、WebView2 Runtime（Win11 自带）。
+## 她是什么
+
+聆心（AuralHeart）是一个住在电脑桌面里的 AI 伴侣。模型由你自带 OpenAI 兼容 API，
+聊天、记忆、情感与房间状态都保存在本机。她不是随叫随到的问答框：
+她会记得之前聊过的事，有情绪和关系状态，偶尔主动开口；夜深了，她会自己把书桌台灯打开。
+
+## 现在能做什么
+
+- **流式陪伴对话** — 多条气泡节奏发送、可取消、历史分页加载；输入在思考时不会抢话。
+- **长期记忆** — 原文、重要事实与「相处摘要」多层记忆；关键词 + 可选本地语义检索（Chroma）、
+  记忆注入预算与防污染、工具循环里可以检索/写入/重建记忆；检索器有可替换接口和黄金评测集。
+- **情感与关系** — 解析每次回复里的 feeling、更新六维 PersonModel；
+  主动消息有每日上限、安静时段、未回应抑制，并受关系/情绪调制。
+- **会动、会看、会说话** — 1536 分层透明立绘（23 层，待机呼吸/发丝/眨眼）、
+  3 档表情（平静/温和/好奇）与说话口型；四时段书房背景随现实时间切换，带天气层。
+- **她自己的房间** — `world_state` 持久化台灯状态；后端 tick 按时间自己开关灯，
+  对话里的 `room_lamp` 工具由她自己决定是否调用，回复发出之后灯才真的切换。
+  前端的 lamp-on / lamp-off 是四时段各一张底图的交叉淡化，**没有用户点击开关灯的入口**。
+- **本地优先** — API 配置、聊天、记忆、情感与设置落在本机（SQLite / Chroma）。
+  仓库不含你的数据库或密钥；`.env*`、`*.db`、日志与生成缓存均被 gitignore。
+
+## 快速开始
+
+前置：[Node.js](https://nodejs.org/) 20+（推荐 22 LTS）、[Rust](https://rustup.rs/) stable、
+[uv](https://docs.astral.sh/uv/)、Windows 10/11 与 WebView2 Runtime（Win11 自带）。
+Python 3.11 由 uv 管理。
 
 ```powershell
-# 一条命令：同步 Python 依赖 → 后端可启动预检 → 端口检查 → 启动 Tauri
+git clone https://github.com/hycccll/AuralHeart.git
+cd AuralHeart
+
+# 同步依赖 → 预检 → 启动 Tauri（会自动拉起 Python sidecar）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1
 
-# 干净重装：清 .venv / node_modules / target 后重来
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Reset
-
-# 只起 sidecar（调后端/手工联调，Ctrl+C 结束）
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -NoGui
-
-# 无 GUI 冒烟：拉起 sidecar → /healthz → 杀进程 → 无残留 + 端口占用错误路径
-powershell -ExecutionPolicy Bypass -File scripts/smoke-sidecar.ps1
-
-# 端到端聊天链路：真实 uvicorn + 前端真实 WS 客户端，验证流式回显、取消、
-# 服务端编码器帧跨端解析与 >60s 心跳保活（实等约 70s）；自动选空闲端口（不用 8787），
-# 跑完杀进程并检查无残留，日志在 .e2e-logs/
-powershell -ExecutionPolicy Bypass -File scripts/e2e-chat.ps1
-
-# 全量门禁（E2E 默认不跑，加 -WithE2E 才执行）
-powershell -ExecutionPolicy Bypass -File scripts/check-all.ps1 -WithE2E
+# 其它常用入口
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -Reset     # 干净重装
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 -NoGui     # 只起后端
+powershell -ExecutionPolicy Bypass -File scripts/smoke-sidecar.ps1  # 无 GUI 冒烟
+powershell -ExecutionPolicy Bypass -File scripts/check-all.ps1      # 全量门禁
 ```
 
-- 「本地可运行」的验收标准与未来打包占位见 [docs/可运行构建.md](docs/可运行构建.md)。
-- 前端：Tauri 2 + React 18 + TypeScript + Vite（`apps/desktop`）。
-- 后端：Python 3.11 + FastAPI sidecar（`services/core`），开发期由 Tauri/Rust 侧拉起并守护；
-  端口默认 `127.0.0.1:8787`，配置见 `apps/desktop/src-tauri/sidecar.config.json`。
-- 协议：`protocol/schema.json` 由 `services/core/protocol` 的 pydantic 模型生成（T1-1a）。
-- 缓存就近（不修改全机环境变量）：`scripts/dev.ps1` / `scripts/smoke-sidecar.ps1` 通过
-  `scripts/cache-env.ps1` 把 cargo/uv/pip/npm 缓存与 `TMP/TEMP` 指到仓库内 `.cache/`、cargo target 指到仓库根 `target/`；
-  `apps/desktop/.npmrc` 固定 npm 项目缓存；WebView2 用户数据在 `apps/desktop/.webview2/`。
-  以上目录均已 gitignore。
+启动后进入「设置」，填 OpenAI 兼容的 `base URL`、模型名和 API key 即可开始对话。
+首次运行可能需要几分钟编译 Rust；默认 sidecar 在 `127.0.0.1:8787`。
+目前没有再分发安装包，开发模式运行见 [本地运行指南](docs/运行指南.md)。
+
+## 架构
+
+```text
+Tauri 2 桌面壳（React 18 + TypeScript + Vite + zustand）
+        │  WebSocket / HTTP
+        ▼
+Python 3.11 sidecar（FastAPI + pydantic v2）
+  ├─ session/  对话回合、流式事件、WS、主动消息
+  ├─ context/  五层上下文装配与预算
+  ├─ memory/   记忆、摘要、检索、重建、评测
+  ├─ emotion/  feeling 解析、六维 PersonModel
+  ├─ world/    她自己的房间：world_state、tick、动作
+  ├─ agent/    工具循环与 tool 定义
+  └─ providers/ 模型与检索适配
+        ↓
+本机 SQLite / Chroma         你的 OpenAI 兼容模型 API
+```
+
+- **前端**：`apps/desktop/` — Tauri 2 + React 18 + TypeScript + Vite + zustand；
+  人物在 `src/character/chengyin/`（可替换的临时分层舞台，入口是 `src/components/CharacterStage.tsx`）。
+- **后端**：`services/core/` — Python 3.11 + FastAPI；入口 `app/main.py`。
+- **协议**：`services/core/protocol/`（pydantic）生成 `protocol/schema.json` 与前端类型，
+  单一来源；具体消息见 [协议消息说明](docs/协议消息说明.md)。
+- **素材**：运行时立绘/背景在 `apps/desktop/public/character/` 与 `public/backgrounds/`；
+  设定图和头像在 [docs/design/character](docs/design/character/)。
+- 缓存（`.cache/`）、构建产物（`node_modules/`、`target/`、`dist/` 等）都不入库。
+
+## 质量与开发
+
+全量门禁 `scripts/check-all.ps1` 覆盖：前端 ESLint / Prettier / TypeScript / Vitest / Vite build；
+后端 Ruff / mypy / pytest；Rust fmt / clippy / cargo test。CI 配置在
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml)，本地提交规范见
+[docs/CI与提交规范.md](docs/CI与提交规范.md)。
+
+- 当前门禁：后端 361 项、前端 112 项测试；12 项检查通过（2026-12-24）。
+- 运行期本机数据在 `services/core/data/`（gitignored）；不要把数据库、`.env`、API key 提交进来。
+
+## 文档索引
+
+- [界面改版方案（含各轮截图）](docs/界面改版方案-2026-12-20.md)
+- [房间世界状态 · 台灯 v1](docs/房间世界状态-台灯-v1.md) — world_state / tick / 对话动作设计
+- [记忆检索：可替换接口与评测 v1](docs/记忆检索-接口与评测-v1.md)
+- [澄音头像三稿（2026-12-24）](docs/澄音头像-2026-12-24.md)
+- [P0 推进路线](docs/P0-推进路线.md) · [设计文档](docs/聆心-设计-v1.md) · [运行指南](docs/运行指南.md)
+- [许可与贡献](docs/许可与贡献.md) · [完整文档目录](docs/)
 
 ## 许可证
 
-本项目以 **PolyForm Noncommercial License 1.0.0** 发布，即 **source-available, non-commercial（源码可见、禁止商用）**。
-
-- 完整许可文本与 `Required Notice`：仓库根 [LICENSE](LICENSE)
-- 版权、CLA 与贡献规则：仓库内 [docs/许可与贡献.md](docs/许可与贡献.md)
+本项目以 **PolyForm Noncommercial License 1.0.0** 发布：**source-available，非商业使用**。
+这不是 OSI 认证的开源许可证；禁止商业使用，商业授权需另行联系作者。
+完整条款与 Required Notice 见 [LICENSE](LICENSE)，版权与贡献说明见
+[docs/许可与贡献.md](docs/许可与贡献.md)。

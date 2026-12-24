@@ -1,7 +1,7 @@
 # 聆心 CI：前端 lint/format/typecheck/test/build + 后端 ruff/mypy/pytest + Rust fmt/clippy/test + 汇总
 #
 # 说明：
-# - 当前仓库尚未接远程，本文件只在本地校验过（见 docs/CI与提交规范.md）。
+# - push / pull_request 时在 GitHub Actions 运行；本地等价门禁见 scripts/check-all.ps1。
 # - "on" 加引号是为了让 YAML 1.1 解析器（如 PyYAML）按字符串处理，
 #   GitHub Actions 本身两种写法都接受。
 # - 不包含任何部署/发布步骤；PR 检查必须全绿才能合并。

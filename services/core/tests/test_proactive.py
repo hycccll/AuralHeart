@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import monotonic, sleep
 from typing import Any
 
 import pytest
@@ -196,6 +197,12 @@ def test_proactive_generation_and_no_repeat_without_user_reply(tmp_path: Path) -
 
     with TestClient(app) as client, client.websocket_connect("/ws") as ws:
         support_chat.open_session(ws)
+        # open_session 只是把帧发出去；下面绕开了 WS 队列直接调 scan，需先等服务端
+        # 把连接登记进 hub，否则 CI 慢一点就会读到 not opened / 没有 session 而假失败。
+        deadline = monotonic() + 2.0
+        while "char-001" not in app.state.hub.characters():
+            assert monotonic() < deadline, "session.open 未在 2 秒内完成"
+            sleep(0.01)
         portal = client.portal
         assert portal is not None
         sent = portal.call(service.scan, now)
